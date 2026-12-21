@@ -1,0 +1,202 @@
+name: PiliNaVR Release (Auto-Sync Upstream)
+
+on:
+  schedule:
+    # Check Starfallan/PiliNara latest release every 6 hours (UTC)
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      force_build:
+        description: "Force rebuild even if this release tag already exists"
+        required: false
+        default: false
+        type: boolean
+      target_tag:
+        description: "Optional upstream tag to build (blank = latest release)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  check:
+    name: Check Upstream Release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      upstream_url: ${{ steps.resolve.outputs.upstream_url }}
+      should_build: ${{ steps.resolve.outputs.should_build }}
+
+    steps:
+      - name: Resolve latest upstream release tag
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ github.event.inputs.target_tag || '' }}
+          FORCE_BUILD: ${{ github.event.inputs.force_build || 'false' }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+            UPSTREAM_URL=$(gh api "repos/Starfallan/PiliNara/releases/tags/${TAG}" --jq '.html_url')
+          else
+            TAG=$(gh api repos/Starfallan/PiliNara/releases/latest --jq '.tag_name')
+            UPSTREAM_URL=$(gh api repos/Starfallan/PiliNara/releases/latest --jq '.html_url')
+          fi
+
+          if [ -z "$TAG" ] || [ "$TAG" = "null" ]; then
+            echo "::error::Failed to resolve upstream release tag from Starfallan/PiliNara"
+            exit 1
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "upstream_url=$UPSTREAM_URL" >> "$GITHUB_OUTPUT"
+
+          if [ "$FORCE_BUILD" = "true" ]; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "Force build requested for $TAG"
+          elif gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            echo "Release $TAG already exists in ${{ github.repository }}; skipping."
+          else
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "New upstream release detected: $TAG"
+          fi
+
+  build-and-release:
+    name: Build & Publish PiliNaVR (arm64-v8a)
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout PiliNaVR config & patches
+        uses: actions/checkout@v4
+        with:
+          path: repo
+
+      - name: Checkout upstream Starfallan/PiliNara at release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh repo clone Starfallan/PiliNara upstream -- --depth 1 --branch "$TAG"
+
+      - name: Apply VR patches (if any)
+        id: apply_patches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          patches=(repo/vr/patches/*.patch repo/vr/patches/*.diff)
+          if [ ${#patches[@]} -eq 0 ]; then
+            echo "No VR patches in vr/patches/; building clean branded upstream."
+            exit 0
+          fi
+
+          for patch in "${patches[@]}"; do
+            name=$(basename "$patch")
+            echo "Applying patch: $name"
+            if ! git -C upstream apply --check "$GITHUB_WORKSPACE/$patch"; then
+              echo "::error::Patch conflict: $name on upstream tag $TAG"
+              TITLE="[Auto-Sync] Patch conflict on $TAG ($name)"
+              if ! gh issue list --repo "${{ github.repository }}" --state open --search "$TITLE" --json number --jq 'length' | grep -q '^[1-9]'; then
+                gh issue create \
+                  --repo "${{ github.repository }}" \
+                  --title "$TITLE" \
+                  --body "自动同步上游 \`Starfallan/PiliNara@${TAG}\` 时，补丁 \`${name}\` 无法应用。\n\n请检查并更新 \`vr/patches/${name}\` 后，手动重新触发 **PiliNaVR Release (Auto-Sync Upstream)** 工作流。"
+              fi
+              exit 1
+            fi
+            git -C upstream apply "$GITHUB_WORKSPACE/$patch"
+          done
+
+      - name: Apply PiliNaVR branding (coexist with PiliNara)
+        run: python3 repo/vr/apply_branding.py upstream
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "zulu"
+          java-version: "17"
+          cache: "gradle"
+          cache-dependency-path: |
+            upstream/android/*.gradle*
+            upstream/android/**/gradle-wrapper.properties
+
+      - name: Setup Flutter (from upstream pubspec.yaml)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: upstream/pubspec.yaml
+          cache: true
+
+      - name: Apply upstream Flutter patches
+        working-directory: upstream
+        shell: pwsh
+        run: lib/scripts/patch.ps1 android
+        continue-on-error: true
+
+      - name: Configure Android signing keystore
+        working-directory: upstream
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 || secrets.SIGN_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Missing signing secrets! Set KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 --decode > android/app/key.jks
+          {
+            echo "storeFile=key.jks"
+            echo "storePassword=${KEYSTORE_PASSWORD}"
+            echo "keyAlias=${KEY_ALIAS}"
+            echo "keyPassword=${KEY_PASSWORD}"
+          } > android/key.properties
+
+      - name: Set and extract version (upstream script)
+        working-directory: upstream
+        shell: pwsh
+        run: lib/scripts/build.ps1 android
+
+      - name: Build arm64-v8a Release APK
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          flutter build apk --release --target-platform android-arm64 --split-per-abi --dart-define-from-file=pili_release.json --pub
+
+      - name: Prepare APK and SHA-256 checksum
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          APK_SRC=$(ls upstream/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk)
+          APK_OUT="PiliNaVR_${TAG}_arm64-v8a.apk"
+          cp "$APK_SRC" "$APK_OUT"
+          sha256sum "$APK_OUT" > "${APK_OUT}.sha256"
+          ls -lh "$APK_OUT" "${APK_OUT}.sha256"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.check.outputs.tag }}
+          name: PiliNaVR ${{ needs.check.outputs.tag }}
+          body: |
+            基于上游 [Starfallan/PiliNara ${{ needs.check.outputs.tag }}](${{ needs.check.outputs.upstream_url }}) 自动构建。
+
+            - 包名：`com.example.pilinavr`（可与原版 `PiliNara` 共存）
+            - 架构：`arm64-v8a`（适配 PICO Space Pro）
+            - 签名：使用 `0ver1aw/PiliNaVR` 固定密钥，支持覆盖安装更新
+          files: |
+            PiliNaVR_*.apk
+            PiliNaVR_*.apk.sha256
