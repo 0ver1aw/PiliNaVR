@@ -7,6 +7,11 @@ $env:GIT_AUTHOR_EMAIL = "example@example.com"
 $env:GIT_COMMITTER_NAME = "ci"
 $env:GIT_COMMITTER_EMAIL = "example@example.com"
 
+$PatchRoot = $env:PILINAVR_PATCH_ROOT
+if ([string]::IsNullOrWhiteSpace($PatchRoot)) {
+    $PatchRoot = $env:GITHUB_WORKSPACE
+}
+
 # TODO: remove
 # https://github.com/flutter/flutter/issues/182281
 $NewOverScrollIndicator = "362b1de29974ffc1ed6faa826e1df870d7bec75f";
@@ -189,7 +194,7 @@ foreach ($revert in $reverts) {
 }
 
 foreach ($patch in $patches) {
-    git apply "$env:GITHUB_WORKSPACE/$patch"
+    git apply "$PatchRoot/$patch"
     if ($LASTEXITCODE -eq 0) {
         Write-Host "$patch applied"
     } else {
@@ -265,7 +270,7 @@ if (-not $MaterialUiDir) {
 
 Write-Host "material_ui dir: $($MaterialUiDir.FullName)"
 
-Get-ChildItem -Path "$env:GITHUB_WORKSPACE/lib/scripts/material" -Filter *.patch | ForEach-Object {
+Get-ChildItem -Path "$PatchRoot/lib/scripts/material" -Filter *.patch | ForEach-Object {
     (Get-Content $_.FullName -Raw) -replace "`r`n", "`n" | 
         Set-Content -NoNewline $_.FullName
 }
@@ -273,7 +278,7 @@ Get-ChildItem -Path "$env:GITHUB_WORKSPACE/lib/scripts/material" -Filter *.patch
 cd $MaterialUiDir.FullName
 
 foreach ($patch in $patches_material) {
-    git apply "$env:GITHUB_WORKSPACE/$patch"
+    git apply "$PatchRoot/$patch"
     if ($LASTEXITCODE -eq 0) {
         Write-Host "$patch applied"
     } else {
@@ -310,7 +315,7 @@ if (-not $CupertinoUiDir) {
 
 Write-Host "cupertino_ui dir: $($CupertinoUiDir.FullName)"
 
-Get-ChildItem -Path "$env:GITHUB_WORKSPACE/lib/scripts/cupertino" -Filter *.patch | ForEach-Object {
+Get-ChildItem -Path "$PatchRoot/lib/scripts/cupertino" -Filter *.patch | ForEach-Object {
     (Get-Content $_.FullName -Raw) -replace "`r`n", "`n" | 
         Set-Content -NoNewline $_.FullName
 }
@@ -318,7 +323,7 @@ Get-ChildItem -Path "$env:GITHUB_WORKSPACE/lib/scripts/cupertino" -Filter *.patc
 cd $CupertinoUiDir.FullName
 
 foreach ($patch in $patches_cupertino) {
-    git apply "$env:GITHUB_WORKSPACE/$patch"
+    git apply "$PatchRoot/$patch"
     if ($LASTEXITCODE -eq 0) {
         Write-Host "$patch applied"
     } else {

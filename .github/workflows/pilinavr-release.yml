@@ -141,8 +141,9 @@ jobs:
         working-directory: upstream
         env:
           GITHUB_WORKSPACE: ${{ github.workspace }}/upstream
+          PILINAVR_PATCH_ROOT: ${{ github.workspace }}/repo
         shell: pwsh
-        run: lib/scripts/patch.ps1 android
+        run: ../repo/lib/scripts/patch.ps1 android
 
       - name: Configure Android signing keystore
         working-directory: upstream
