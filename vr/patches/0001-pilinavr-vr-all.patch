@@ -95,7 +95,7 @@ index 46a9625..03aaee0 100644
                onRemove: onRemove,
              ),
 diff --git a/lib/common/widgets/video_card/video_card_v.dart b/lib/common/widgets/video_card/video_card_v.dart
-index 11f9d1e..c3ff002 100644
+index 11f9d1e..2c2645e 100644
 --- a/lib/common/widgets/video_card/video_card_v.dart
 +++ b/lib/common/widgets/video_card/video_card_v.dart
 @@ -17,6 +17,8 @@ import 'package:PiliPlus/utils/page_utils.dart';
@@ -132,13 +132,13 @@ index 11f9d1e..c3ff002 100644
 +                                      bvid: videoItem.bvid,
 +                                    ),
 +                                    child: SizedBox(
-+                                      width: 57,
-+                                      height: 51,
++                                      width: 45.6,
++                                      height: 40.8,
 +                                      child: Icon(
 +                                        saved
 +                                            ? Icons.watch_later
 +                                            : Icons.watch_later_outlined,
-+                                        size: 27,
++                                        size: 21.6,
 +                                        color: Colors.white,
 +                                      ),
 +                                    ),
@@ -192,13 +192,12 @@ index 11f9d1e..c3ff002 100644
      );
 diff --git a/lib/common/widgets/vr_global_overlay.dart b/lib/common/widgets/vr_global_overlay.dart
 new file mode 100644
-index 0000000..430b399
+index 0000000..99edcd3
 --- /dev/null
 +++ b/lib/common/widgets/vr_global_overlay.dart
-@@ -0,0 +1,423 @@
+@@ -0,0 +1,213 @@
 +import 'package:PiliPlus/utils/vr_settings.dart';
 +import 'package:flutter/gestures.dart';
-+import 'package:flutter/scheduler.dart';
 +import 'package:flutter/services.dart';
 +import 'package:get/get.dart';
 +import 'package:material_ui/material_ui.dart';
@@ -232,8 +231,7 @@ index 0000000..430b399
 +
 +/// 全局 VR 悬浮层：
 +/// 1. Android 原生 MethodChannel("pilinavr/gaze") 直通 PICO 眼追悬停光环（绕过 Flutter Engine 过滤）
-+/// 2. 右侧经典竖向滑轨 + 可跟随手指/眼动上下位移的圆形摇杆球（52×220 轨，40×40 球，76px 热区）
-+/// 3. 底部居中水平返回胶囊（黑名单 + 全屏自动隐藏）
++/// 2. 底部居中水平返回胶囊（黑名单 + 全屏自动隐藏）
 +class VrGlobalOverlay extends StatefulWidget {
 +  const VrGlobalOverlay({super.key, required this.child});
 +
@@ -316,218 +314,10 @@ index 0000000..430b399
 +                ),
 +              ),
 +            ),
-+          const _VrGhostEdgeScroller(),
 +          const _VrBackPillOverlay(),
 +        ],
 +      ),
 +    );
-+  }
-+}
-+
-+class _VrGhostEdgeScroller extends StatefulWidget {
-+  const _VrGhostEdgeScroller();
-+
-+  @override
-+  State<_VrGhostEdgeScroller> createState() => _VrGhostEdgeScrollerState();
-+}
-+
-+class _VrGhostEdgeScrollerState extends State<_VrGhostEdgeScroller>
-+    with SingleTickerProviderStateMixin {
-+  static const double _trackWidth = 38.0;
-+  static const double _trackHeight = 220.0;
-+  static const double _thumbSize = 30.0;
-+  static const double _maxTravel =
-+      (_trackHeight - _thumbSize) / 2 - 16.0;
-+  static const double _maxPull = 120.0;
-+  static const double _deadZone = 6.0;
-+
-+  late final Ticker _ticker;
-+  Duration _lastTick = Duration.zero;
-+  double _startY = 0.0;
-+  double _deltaY = 0.0;
-+  bool _dragging = false;
-+
-+  @override
-+  void initState() {
-+    super.initState();
-+    _ticker = createTicker(_onTick);
-+  }
-+
-+  @override
-+  void dispose() {
-+    _ticker.dispose();
-+    super.dispose();
-+  }
-+
-+  void _onTick(Duration elapsed) {
-+    if (!_dragging) return;
-+    final dt = (_lastTick == Duration.zero)
-+        ? 0.016
-+        : (elapsed - _lastTick).inMicroseconds / 1000000.0;
-+    _lastTick = elapsed;
-+
-+    final effective = _deltaY.abs() - _deadZone;
-+    if (effective <= 0) return;
-+
-+    final ratio = (effective / (_maxPull - _deadZone)).clamp(0.0, 1.0);
-+    final curved = ratio * ratio * 0.6 + ratio * 0.4;
-+    final sign = _deltaY.sign;
-+    final scrollDeltaY = sign * VrSettings.scrollSpeed.value * curved * dt;
-+
-+    final size = MediaQuery.sizeOf(context);
-+    final center = Offset(size.width * 0.45, size.height * 0.5);
-+    GestureBinding.instance.handlePointerEvent(
-+      PointerScrollEvent(
-+        position: center,
-+        scrollDelta: Offset(0, scrollDeltaY),
-+        kind: PointerDeviceKind.mouse,
-+      ),
-+    );
-+  }
-+
-+  void _startDrag(DragStartDetails details) {
-+    setState(() {
-+      _dragging = true;
-+      _startY = details.globalPosition.dy;
-+      _deltaY = 0.0;
-+      _lastTick = Duration.zero;
-+    });
-+    if (!_ticker.isActive) {
-+      _ticker.start();
-+    }
-+  }
-+
-+  void _updateDrag(DragUpdateDetails details) {
-+    setState(() {
-+      _deltaY = (details.globalPosition.dy - _startY)
-+          .clamp(-_maxPull, _maxPull);
-+    });
-+  }
-+
-+  void _endDrag() {
-+    if (_ticker.isActive) {
-+      _ticker.stop();
-+    }
-+    if (mounted) {
-+      setState(() {
-+        _dragging = false;
-+        _deltaY = 0.0;
-+        _lastTick = Duration.zero;
-+      });
-+    }
-+  }
-+
-+  @override
-+  Widget build(BuildContext context) {
-+    return Obx(() {
-+      if (!VrSettings.enableEdgeScroller.value) {
-+        return const SizedBox.shrink();
-+      }
-+      final colorScheme = Theme.of(context).colorScheme;
-+      final media = MediaQuery.sizeOf(context);
-+      final top =
-+          (media.height - _trackHeight).clamp(40.0, double.infinity) / 2;
-+      final thumbOffsetY = (_deltaY / _maxPull) * _maxTravel;
-+      final arrowColor =
-+          colorScheme.onSurface.withValues(alpha: _dragging ? 0.75 : 0.48);
-+      final thumbColor = _dragging
-+          ? colorScheme.primary.withValues(alpha: 0.85)
-+          : colorScheme.surface.withValues(alpha: 0.36);
-+      final thumbIconColor =
-+          _dragging ? colorScheme.onPrimary : colorScheme.primary;
-+
-+      return Positioned(
-+        top: top,
-+        right: 0,
-+        width: 72,
-+        height: _trackHeight,
-+        child: GestureDetector(
-+          behavior: HitTestBehavior.translucent,
-+          onVerticalDragStart: _startDrag,
-+          onVerticalDragUpdate: _updateDrag,
-+          onVerticalDragEnd: (_) => _endDrag(),
-+          onVerticalDragCancel: _endDrag,
-+          child: Align(
-+            alignment: Alignment.centerRight,
-+            child: Padding(
-+              padding: const EdgeInsets.only(right: 10),
-+              child: AnimatedOpacity(
-+                duration: const Duration(milliseconds: 120),
-+                opacity: _dragging ? 0.88 : 0.34,
-+                child: Container(
-+                  width: _trackWidth,
-+                  height: _trackHeight,
-+                  decoration: BoxDecoration(
-+                    color: _dragging
-+                        ? colorScheme.surfaceContainerHighest.withValues(
-+                            alpha: 0.24,
-+                          )
-+                        : Colors.transparent,
-+                    borderRadius: BorderRadius.circular(999),
-+                    border: Border.all(
-+                      color: _dragging
-+                          ? colorScheme.primary.withValues(alpha: 0.7)
-+                          : colorScheme.outline.withValues(alpha: 0.28),
-+                      width: 1.2,
-+                    ),
-+                  ),
-+                  child: Stack(
-+                    alignment: Alignment.center,
-+                    children: [
-+                      Positioned(
-+                        top: 10,
-+                        child: Icon(
-+                          Icons.keyboard_arrow_up_rounded,
-+                          size: 16,
-+                          color: arrowColor,
-+                        ),
-+                      ),
-+                      Positioned(
-+                        bottom: 10,
-+                        child: Icon(
-+                          Icons.keyboard_arrow_down_rounded,
-+                          size: 16,
-+                          color: arrowColor,
-+                        ),
-+                      ),
-+                      Transform.translate(
-+                        offset: Offset(0, thumbOffsetY),
-+                        child: Container(
-+                          width: _thumbSize,
-+                          height: _thumbSize,
-+                          decoration: BoxDecoration(
-+                            shape: BoxShape.circle,
-+                            color: thumbColor,
-+                            border: Border.all(
-+                              color: colorScheme.primary.withValues(
-+                                alpha: _dragging ? 1.0 : 0.72,
-+                              ),
-+                              width: 1.8,
-+                            ),
-+                            boxShadow: const [
-+                              BoxShadow(
-+                                color: Color(0x28000000),
-+                                blurRadius: 6,
-+                                offset: Offset(0, 1),
-+                              ),
-+                            ],
-+                          ),
-+                          child: Icon(
-+                            Icons.unfold_more_rounded,
-+                            size: 16,
-+                            color: thumbIconColor,
-+                          ),
-+                        ),
-+                      ),
-+                    ],
-+                  ),
-+                ),
-+              ),
-+            ),
-+          ),
-+        ),
-+      );
-+    });
 +  }
 +}
 +
@@ -803,10 +593,10 @@ index 6912ced..a891b26 100644
          onPressed: () {
 diff --git a/lib/pages/setting/pages/vr_setting.dart b/lib/pages/setting/pages/vr_setting.dart
 new file mode 100644
-index 0000000..846c098
+index 0000000..0499fd4
 --- /dev/null
 +++ b/lib/pages/setting/pages/vr_setting.dart
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,209 @@
 +import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
 +import 'package:PiliPlus/utils/vr_settings.dart';
 +import 'package:get/get.dart';
@@ -823,22 +613,7 @@ index 0000000..846c098
 +      () => ListView(
 +        padding: const EdgeInsets.symmetric(vertical: 8),
 +        children: [
-+          const _SectionTitle('导航与滚动'),
-+          SwitchListTile(
-+            title: const Text('全局右侧圆形摇杆'),
-+            subtitle: const Text('竖向半透明滑轨 + 可拖动圆形摇杆球，上下滑动平滑滚动'),
-+            value: VrSettings.enableEdgeScroller.value,
-+            onChanged: VrSettings.setEnableEdgeScroller,
-+          ),
-+          _SliderTile(
-+            title: '滚动速度',
-+            valueLabel: '${VrSettings.scrollSpeed.value.round()} px/s',
-+            value: VrSettings.scrollSpeed.value.clamp(300.0, 2400.0),
-+            min: 300.0,
-+            max: 2400.0,
-+            divisions: 21,
-+            onChanged: VrSettings.setScrollSpeed,
-+          ),
++          const _SectionTitle('导航与返回胶囊'),
 +          SwitchListTile(
 +            title: const Text('全局底部返回胶囊'),
 +            subtitle: const Text('二级页面底部居中显示「← 返回」，根标签页与全屏自动隐藏'),
@@ -1032,7 +807,7 @@ index 0000000..846c098
 +  }
 +}
 diff --git a/lib/pages/setting/view.dart b/lib/pages/setting/view.dart
-index 6f02352..eca7cf1 100644
+index 6f02352..3a44c35 100644
 --- a/lib/pages/setting/view.dart
 +++ b/lib/pages/setting/view.dart
 @@ -8,6 +8,7 @@ import 'package:PiliPlus/pages/about/view.dart';
@@ -1049,7 +824,7 @@ index 6f02352..eca7cf1 100644
      ),
 +    _SettingsModel(
 +      type: .vrSetting,
-+      subtitle: '边缘滚动、返回胶囊、凝视反馈、热区与快捷操作',
++      subtitle: '返回胶囊、凝视反馈、热区与快捷操作',
 +      icon: Icon(Icons.vrpano_outlined),
 +    ),
      _SettingsModel(
@@ -1271,10 +1046,10 @@ index eb66a3b..0e3620c 100644
              WidgetState.selected: Icon(Icons.done),
 diff --git a/lib/utils/vr_settings.dart b/lib/utils/vr_settings.dart
 new file mode 100644
-index 0000000..0b95bee
+index 0000000..7dd5aaa
 --- /dev/null
 +++ b/lib/utils/vr_settings.dart
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,184 @@
 +import 'package:PiliPlus/http/user.dart';
 +import 'package:PiliPlus/utils/id_utils.dart';
 +import 'package:PiliPlus/utils/storage.dart';
@@ -1317,8 +1092,6 @@ index 0000000..0b95bee
 +  /// 运行时状态：播放器是否处于全屏模式（用于自动隐藏底部返回胶囊）。
 +  static final RxBool isPlayerFullScreen = false.obs;
 +
-+  static const String _kEnableEdgeScroller = 'vr_enable_edge_scroller';
-+  static const String _kScrollSpeed = 'vr_scroll_speed';
 +  static const String _kEnableBackPill = 'vr_enable_back_pill';
 +  static const String _kBackButtonScale = 'vr_back_button_scale';
 +  static const String _kProgressBarHeight = 'vr_progress_bar_height';
@@ -1332,8 +1105,6 @@ index 0000000..0b95bee
 +  static const String _kEnableDynWatchLater = 'vr_enable_dyn_watch_later';
 +  static const String _kLiveScCloseSize = 'vr_live_sc_close_size';
 +
-+  static const bool defaultEnableEdgeScroller = true;
-+  static const double defaultScrollSpeed = 1200.0;
 +  static const bool defaultEnableBackPill = true;
 +  static const double defaultBackButtonScale = 1.0;
 +  static const double defaultProgressBarHeight = 16.0;
@@ -1347,14 +1118,6 @@ index 0000000..0b95bee
 +  static const bool defaultEnableDynWatchLater = true;
 +  static const double defaultLiveScCloseSize = 48.0;
 +
-+  static final RxBool enableEdgeScroller = _readBool(
-+    _kEnableEdgeScroller,
-+    defaultEnableEdgeScroller,
-+  ).obs;
-+  static final RxDouble scrollSpeed = _readDouble(
-+    _kScrollSpeed,
-+    defaultScrollSpeed,
-+  ).obs;
 +  static final RxBool enableBackPill = _readBool(
 +    _kEnableBackPill,
 +    defaultEnableBackPill,
@@ -1420,12 +1183,6 @@ index 0000000..0b95bee
 +    await GStorage.setting.put(key, value);
 +  }
 +
-+  static Future<void> setEnableEdgeScroller(bool value) =>
-+      _put(_kEnableEdgeScroller, enableEdgeScroller, value);
-+
-+  static Future<void> setScrollSpeed(double value) =>
-+      _put(_kScrollSpeed, scrollSpeed, value);
-+
 +  static Future<void> setEnableBackPill(bool value) =>
 +      _put(_kEnableBackPill, enableBackPill, value);
 +
@@ -1463,8 +1220,6 @@ index 0000000..0b95bee
 +      _put(_kLiveScCloseSize, liveScCloseSize, value);
 +
 +  static Future<void> resetAll() async {
-+    await setEnableEdgeScroller(defaultEnableEdgeScroller);
-+    await setScrollSpeed(defaultScrollSpeed);
 +    await setEnableBackPill(defaultEnableBackPill);
 +    await setBackButtonScale(defaultBackButtonScale);
 +    await setProgressBarHeight(defaultProgressBarHeight);
