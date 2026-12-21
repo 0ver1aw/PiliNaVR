@@ -139,10 +139,10 @@ jobs:
 
       - name: Apply upstream Flutter patches
         working-directory: upstream
-        env:
-          GITHUB_WORKSPACE: ${{ github.workspace }}/upstream
         shell: pwsh
-        run: lib/scripts/patch.ps1 android
+        run: |
+          $env:GITHUB_WORKSPACE = (Get-Location).Path
+          lib/scripts/patch.ps1 android
 
       - name: Configure Android signing keystore
         working-directory: upstream
