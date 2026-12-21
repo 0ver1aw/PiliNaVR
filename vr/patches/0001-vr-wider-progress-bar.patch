@@ -1,0 +1,30 @@
+diff --git a/lib/plugin/pl_player/view/view.dart b/lib/plugin/pl_player/view/view.dart
+--- a/lib/plugin/pl_player/view/view.dart
++++ b/lib/plugin/pl_player/view/view.dart
+@@ -2274,8 +2274,8 @@
+                           bufferedBarColor: bufferedBarColor,
+                           thumbColor: primary,
+                           thumbGlowColor: thumbGlowColor,
+-                          barHeight: 3.5,
+-                          thumbRadius: 2.5,
++                          barHeight: 10.0,
++                          thumbRadius: 7.0,
+                         ),
+                       ),
+                       if (plPlayerController.enableBlock &&
+diff --git a/lib/plugin/pl_player/view/widgets.dart b/lib/plugin/pl_player/view/widgets.dart
+--- a/lib/plugin/pl_player/view/widgets.dart
++++ b/lib/plugin/pl_player/view/widgets.dart
+@@ -1,9 +1,9 @@
+ part of 'view.dart';
+ 
+ const double desktopProgressHorizontalInset = 20.0;
+-const double desktopProgressBarHeight = 3.5;
+-const double desktopProgressHoverPadding = 10.0;
+-const double desktopProgressThumbRadius = 7.0;
++const double desktopProgressBarHeight = 10.0;
++const double desktopProgressHoverPadding = 14.0;
++const double desktopProgressThumbRadius = 12.0;
+ const double desktopProgressInteractiveHeight =
+     desktopProgressHoverPadding * 2 + desktopProgressBarHeight;
+ const double desktopProgressBarTopInset =
