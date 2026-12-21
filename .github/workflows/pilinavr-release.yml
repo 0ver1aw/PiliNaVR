@@ -137,6 +137,14 @@ jobs:
           flutter-version-file: upstream/pubspec.yaml
           cache: true
 
+      - name: Cache Dart pub packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: ${{ runner.os }}-pub-${{ hashFiles('upstream/pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-pub-
+
       - name: Apply upstream Flutter patches
         working-directory: upstream
         shell: pwsh

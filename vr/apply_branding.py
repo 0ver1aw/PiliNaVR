@@ -66,7 +66,19 @@ def main() -> int:
             allow_multiple=True,
         )
 
-    print("[branding] Done: applicationId=com.example.pilinavr, app_name=PiliNaVR")
+    # Point built-in updater to this fork's GitHub Releases.
+    replace_required(
+        root / "lib/common/constants.dart",
+        "Starfallan/PiliNara",
+        "0ver1aw/PiliNaVR",
+    )
+    replace_required(
+        root / "lib/http/api.dart",
+        "repos/Starfallan/PiliNara/releases",
+        "repos/0ver1aw/PiliNaVR/releases",
+    )
+
+    print("[branding] Done: applicationId=com.example.pilinavr, app_name=PiliNaVR, updater=0ver1aw/PiliNaVR")
     return 0
 
 

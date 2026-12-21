@@ -1,0 +1,1189 @@
+diff --git a/lib/common/style.dart b/lib/common/style.dart
+index 5e9889f..d087581 100644
+--- a/lib/common/style.dart
++++ b/lib/common/style.dart
+@@ -16,7 +16,7 @@ abstract final class Style {
+   static const topBarHeight = 52.0;
+   static const buttonStyle = ButtonStyle(
+     visualDensity: VisualDensity(horizontal: -2, vertical: -1.25),
+-    tapTargetSize: .shrinkWrap,
++    tapTargetSize: .padded,
+   );
+   static const placeHolder = '\uFFFC';
+ }
+diff --git a/lib/common/widgets/video_card/video_card_h.dart b/lib/common/widgets/video_card/video_card_h.dart
+index 46a9625..03aaee0 100644
+--- a/lib/common/widgets/video_card/video_card_h.dart
++++ b/lib/common/widgets/video_card/video_card_h.dart
+@@ -15,13 +15,14 @@ import 'package:PiliPlus/utils/global_data.dart';
+ import 'package:PiliPlus/utils/num_utils.dart';
+ import 'package:PiliPlus/utils/page_utils.dart';
+ import 'package:PiliPlus/utils/platform_utils.dart';
++import 'package:PiliPlus/utils/vr_settings.dart';
+ import 'package:get/get.dart';
+ import 'package:material_ui/material_ui.dart';
+ 
+ // 视频卡片 - 水平布局
+ class VideoCardH extends StatelessWidget {
+   static final RxSet<String> clickedBvids = <String>{}.obs;
+-  static const _menuSize = 29.0;
++  static const _menuSize = 44.0;
+ 
+   const VideoCardH({
+     super.key,
+@@ -138,10 +139,10 @@ class VideoCardH extends StatelessWidget {
+           Positioned(
+             bottom: 0,
+             right: 12,
+-            width: _menuSize,
+-            height: _menuSize,
++            width: _menuSize * VrSettings.menuButtonScale.value,
++            height: 48 * VrSettings.menuButtonScale.value,
+             child: VideoPopupMenu(
+-              iconSize: 17,
++              iconSize: 22 * VrSettings.menuButtonScale.value,
+               videoItem: videoItem,
+               onRemove: onRemove,
+             ),
+diff --git a/lib/common/widgets/video_card/video_card_v.dart b/lib/common/widgets/video_card/video_card_v.dart
+index 11f9d1e..3bc44e0 100644
+--- a/lib/common/widgets/video_card/video_card_v.dart
++++ b/lib/common/widgets/video_card/video_card_v.dart
+@@ -5,6 +5,7 @@ import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
+ import 'package:PiliPlus/common/widgets/stat/stat.dart';
+ import 'package:PiliPlus/common/widgets/video_popup_menu.dart';
+ import 'package:PiliPlus/http/search.dart';
++import 'package:PiliPlus/http/user.dart';
+ import 'package:PiliPlus/models/home/rcmd/result.dart';
+ import 'package:PiliPlus/models/model_rec_video_item.dart';
+ import 'package:PiliPlus/models_new/video/video_detail/dimension.dart';
+@@ -17,6 +18,7 @@ import 'package:PiliPlus/utils/page_utils.dart';
+ import 'package:PiliPlus/utils/platform_utils.dart';
+ import 'package:PiliPlus/utils/global_data.dart';
+ import 'package:PiliPlus/utils/storage_pref.dart';
++import 'package:PiliPlus/utils/vr_settings.dart';
+ import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
+ import 'package:intl/intl.dart';
+ import 'package:material_ui/material_ui.dart';
+@@ -136,6 +138,30 @@ class VideoCardV extends StatelessWidget {
+                               type: .error,
+                               fontSize: 10,
+                             ),
++                          if (VrSettings.enableCardWatchLater.value &&
++                              videoItem.goto == 'av' &&
++                              videoItem.bvid != null)
++                            Positioned(
++                              top: 6,
++                              right: 6,
++                              child: Material(
++                                color: Colors.black.withValues(alpha: 0.58),
++                                borderRadius: BorderRadius.circular(999),
++                                clipBehavior: Clip.antiAlias,
++                                child: InkWell(
++                                  onTap: () => UserHttp.toViewLater(bvid: videoItem.bvid!),
++                                  child: const SizedBox(
++                                    width: 36,
++                                    height: 32,
++                                    child: Icon(
++                                      Icons.watch_later_outlined,
++                                      size: 18,
++                                      color: Colors.white,
++                                    ),
++                                  ),
++                                ),
++                              ),
++                            ),
+                         ],
+                       );
+                     },
+@@ -148,12 +174,12 @@ class VideoCardV extends StatelessWidget {
+         ),
+         if (videoItem.goto == 'av')
+           Positioned(
+-            right: -5,
+-            bottom: -2,
+-            width: 29,
+-            height: 29,
++            right: -2,
++            bottom: 0,
++            width: 44 * VrSettings.menuButtonScale.value,
++            height: 48 * VrSettings.menuButtonScale.value,
+             child: VideoPopupMenu(
+-              iconSize: 17,
++              iconSize: 22 * VrSettings.menuButtonScale.value,
+               videoItem: videoItem,
+               onRemove: onRemove,
+             ),
+@@ -232,7 +258,8 @@ class VideoCardV extends StatelessWidget {
+                     ),
+                   ),
+                 ),
+-                if (videoItem.goto == 'av') const SizedBox(width: 10),
++                if (videoItem.goto == 'av')
++                  SizedBox(width: 34 * VrSettings.menuButtonScale.value),
+               ],
+             ),
+           ],
+@@ -275,7 +302,11 @@ class VideoCardV extends StatelessWidget {
+               ),
+             ),
+           ),
+-          const SizedBox(width: 2),
++          SizedBox(
++            width: videoItem.goto == 'av'
++                ? 34 * VrSettings.menuButtonScale.value
++                : 2,
++          ),
+         ],
+       ],
+     );
+diff --git a/lib/common/widgets/vr_global_overlay.dart b/lib/common/widgets/vr_global_overlay.dart
+new file mode 100644
+index 0000000..a9af61e
+--- /dev/null
++++ b/lib/common/widgets/vr_global_overlay.dart
+@@ -0,0 +1,238 @@
++import 'package:PiliPlus/utils/vr_settings.dart';
++import 'package:flutter/gestures.dart';
++import 'package:flutter/scheduler.dart';
++import 'package:get/get.dart';
++import 'package:material_ui/material_ui.dart';
++
++/// 全局 VR 悬浮层（零占位、不压缩页面宽度）：
++/// 1. 右侧透明边缘摇杆（1C + 2B）：向上/下拖动持续向屏幕中心派发 PointerScrollEvent
++/// 2. 底部居中返回胶囊（2A）：黑名单制，在所有非根页面/非全屏页面显示水平胶囊「← 返回」
++class VrGlobalOverlay extends StatelessWidget {
++  const VrGlobalOverlay({super.key, required this.child});
++
++  final Widget child;
++
++  @override
++  Widget build(BuildContext context) {
++    return Stack(
++      children: [
++        child,
++        const _VrGhostEdgeScroller(),
++        const _VrBackPillOverlay(),
++      ],
++    );
++  }
++}
++
++class _VrGhostEdgeScroller extends StatefulWidget {
++  const _VrGhostEdgeScroller();
++
++  @override
++  State<_VrGhostEdgeScroller> createState() => _VrGhostEdgeScrollerState();
++}
++
++class _VrGhostEdgeScrollerState extends State<_VrGhostEdgeScroller>
++    with SingleTickerProviderStateMixin {
++  static const double _maxPull = 120.0;
++  static const double _deadZone = 8.0;
++
++  late final Ticker _ticker;
++  Duration _lastTick = Duration.zero;
++  double _startY = 0.0;
++  double _deltaY = 0.0;
++  bool _dragging = false;
++
++  @override
++  void initState() {
++    super.initState();
++    _ticker = createTicker(_onTick);
++  }
++
++  @override
++  void dispose() {
++    _ticker.dispose();
++    super.dispose();
++  }
++
++  void _onTick(Duration elapsed) {
++    if (!_dragging) return;
++    final dt = (_lastTick == Duration.zero)
++        ? 0.016
++        : (elapsed - _lastTick).inMicroseconds / 1000000.0;
++    _lastTick = elapsed;
++
++    final effective = _deltaY.abs() - _deadZone;
++    if (effective <= 0) return;
++
++    final ratio = (effective / (_maxPull - _deadZone)).clamp(0.0, 1.0);
++    final curved = ratio * ratio * 0.6 + ratio * 0.4;
++    final sign = _deltaY.sign;
++    final scrollDeltaY = sign * VrSettings.scrollSpeed.value * curved * dt;
++
++    final size = MediaQuery.sizeOf(context);
++    final center = Offset(size.width * 0.45, size.height * 0.5);
++    GestureBinding.instance.handlePointerEvent(
++      PointerScrollEvent(
++        position: center,
++        scrollDelta: Offset(0, scrollDeltaY),
++        kind: PointerDeviceKind.mouse,
++      ),
++    );
++  }
++
++  void _startDrag(DragStartDetails details) {
++    setState(() {
++      _dragging = true;
++      _startY = details.globalPosition.dy;
++      _deltaY = 0.0;
++      _lastTick = Duration.zero;
++    });
++    if (!_ticker.isActive) {
++      _ticker.start();
++    }
++  }
++
++  void _updateDrag(DragUpdateDetails details) {
++    _deltaY = (details.globalPosition.dy - _startY).clamp(-_maxPull, _maxPull);
++  }
++
++  void _endDrag([DragEndDetails? _]) {
++    if (_ticker.isActive) {
++      _ticker.stop();
++    }
++    if (mounted) {
++      setState(() {
++        _dragging = false;
++        _deltaY = 0.0;
++        _lastTick = Duration.zero;
++      });
++    }
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    return Obx(() {
++      if (!VrSettings.enableEdgeScroller.value) {
++        return const SizedBox.shrink();
++      }
++      return Positioned(
++        top: 88,
++        bottom: 88,
++        right: 0,
++        width: 44,
++        child: GestureDetector(
++          behavior: HitTestBehavior.translucent,
++          onVerticalDragStart: _startDrag,
++          onVerticalDragUpdate: _updateDrag,
++          onVerticalDragEnd: _endDrag,
++          onVerticalDragCancel: () => _endDrag(),
++          child: AnimatedContainer(
++            duration: const Duration(milliseconds: 120),
++            alignment: Alignment.centerRight,
++            padding: const EdgeInsets.only(right: 4),
++            child: AnimatedOpacity(
++              duration: const Duration(milliseconds: 120),
++              opacity: _dragging ? 0.55 : 0.14,
++              child: Container(
++                width: _dragging ? 8 : 5,
++                height: _dragging ? 96 : 64,
++                decoration: BoxDecoration(
++                  color: Theme.of(context).colorScheme.onSurface,
++                  borderRadius: BorderRadius.circular(999),
++                ),
++              ),
++            ),
++          ),
++        ),
++      );
++    });
++  }
++}
++
++class _VrBackPillOverlay extends StatelessWidget {
++  const _VrBackPillOverlay();
++
++  /// 黑名单：根页面和不需要返回胶囊的页面（全屏播放器由手势退出）。
++  static const Set<String> _hiddenRoutes = {
++    '/',
++    '/main',
++    '/home',
++    '/dynamic',
++    '/mine',
++  };
++
++  bool _shouldShow(BuildContext context) {
++    final route = Get.currentRoute;
++    if (_hiddenRoutes.contains(route)) return false;
++    final media = MediaQuery.maybeOf(context);
++    if (media != null && media.viewInsets.bottom > 0) return false;
++    final nav = Get.key.currentState;
++    if (nav == null) return false;
++    return nav.canPop();
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    return Obx(() {
++      if (!VrSettings.enableBackPill.value) {
++        return const SizedBox.shrink();
++      }
++      final scale = VrSettings.backButtonScale.value;
++      Get.routing.route;
++      if (!_shouldShow(context)) {
++        return const SizedBox.shrink();
++      }
++      final colorScheme = Theme.of(context).colorScheme;
++      final bottomInset = MediaQuery.paddingOf(context).bottom;
++      return Positioned(
++        left: 0,
++        right: 0,
++        bottom: bottomInset + 14,
++        child: Center(
++          child: Transform.scale(
++            scale: scale,
++            child: Material(
++              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.9),
++              elevation: 6,
++              borderRadius: BorderRadius.circular(999),
++              clipBehavior: Clip.antiAlias,
++              child: InkWell(
++                onTap: () {
++                  final nav = Get.key.currentState;
++                  if (nav != null && nav.canPop()) {
++                    nav.maybePop();
++                  }
++                },
++                child: Padding(
++                  padding: const EdgeInsets.symmetric(
++                    horizontal: 22,
++                    vertical: 11,
++                  ),
++                  child: Row(
++                    mainAxisSize: MainAxisSize.min,
++                    children: [
++                      Icon(
++                        Icons.arrow_back_rounded,
++                        size: 20,
++                        color: colorScheme.onSurface,
++                      ),
++                      const SizedBox(width: 8),
++                      Text(
++                        '返回',
++                        style: TextStyle(
++                          fontSize: 15,
++                          fontWeight: FontWeight.w600,
++                          color: colorScheme.onSurface,
++                        ),
++                      ),
++                    ],
++                  ),
++                ),
++              ),
++            ),
++          ),
++        ),
++      );
++    });
++  }
++}
+diff --git a/lib/main.dart b/lib/main.dart
+index 544fe77..240bcf9 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -3,6 +3,7 @@ import 'dart:io';
+ import 'package:PiliPlus/build_config.dart';
+ import 'package:PiliPlus/common/constants.dart';
+ import 'package:PiliPlus/common/widgets/back_detector.dart';
++import 'package:PiliPlus/common/widgets/vr_global_overlay.dart';
+ import 'package:PiliPlus/common/widgets/custom_toast.dart';
+ import 'package:PiliPlus/common/widgets/route_aware_mixin.dart';
+ import 'package:PiliPlus/common/widgets/scale_app.dart';
+@@ -381,7 +382,7 @@ class MyApp extends StatelessWidget {
+     }
+     return BackDetector(
+       onBack: onAppBack,
+-      child: child,
++      child: VrGlobalOverlay(child: child),
+     );
+   }
+ 
+diff --git a/lib/models/common/setting_type.dart b/lib/models/common/setting_type.dart
+index 22174c0..fba622e 100644
+--- a/lib/models/common/setting_type.dart
++++ b/lib/models/common/setting_type.dart
+@@ -19,6 +19,7 @@ enum SettingType {
+   replySetting('评论设置'),
+   styleSetting('外观设置'),
+   extraSetting('其它设置'),
++  vrSetting('VR 设置'),
+   webdavSetting('WebDAV 设置'),
+   about('关于'),
+   ;
+@@ -36,6 +37,6 @@ enum SettingType {
+     .replySetting => replySettings,
+     .styleSetting => styleSettings,
+     .extraSetting => extraSettings,
+-    .webdavSetting || .about => throw UnimplementedError(),
++    .vrSetting || .webdavSetting || .about => throw UnimplementedError(),
+   };
+ }
+diff --git a/lib/pages/dynamics/widgets/action_panel.dart b/lib/pages/dynamics/widgets/action_panel.dart
+index b66d9aa..cc48cdc 100644
+--- a/lib/pages/dynamics/widgets/action_panel.dart
++++ b/lib/pages/dynamics/widgets/action_panel.dart
+@@ -1,6 +1,8 @@
+ import 'package:PiliPlus/models/dynamics/result.dart';
+ import 'package:PiliPlus/pages/dynamics_repost/view.dart';
+ import 'package:PiliPlus/utils/num_utils.dart';
++import 'package:PiliPlus/http/user.dart';
++import 'package:PiliPlus/utils/vr_settings.dart';
+ import 'package:PiliPlus/utils/page_utils.dart';
+ import 'package:PiliPlus/utils/request_utils.dart';
+ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+@@ -133,6 +135,21 @@ class ActionPanel extends StatelessWidget {
+             },
+           ),
+         ),
++        if (VrSettings.enableDynWatchLater.value)
++          if (item.modules.moduleDynamic?.major?.archive?.bvid case final bvid?)
++            Expanded(
++              child: TextButton.icon(
++                onPressed: () => UserHttp.toViewLater(bvid: bvid),
++                icon: Icon(
++                  Icons.watch_later_outlined,
++                  size: 18,
++                  color: outline,
++                  semanticLabel: '稍后再看',
++                ),
++                style: btnStyle,
++                label: const Text('稍后再看'),
++              ),
++            ),
+       ],
+     );
+   }
+diff --git a/lib/pages/dynamics/widgets/author_panel.dart b/lib/pages/dynamics/widgets/author_panel.dart
+index c85faa0..c18f771 100644
+--- a/lib/pages/dynamics/widgets/author_panel.dart
++++ b/lib/pages/dynamics/widgets/author_panel.dart
+@@ -27,6 +27,7 @@ import 'package:PiliPlus/utils/image_utils.dart';
+ import 'package:PiliPlus/utils/page_utils.dart';
+ import 'package:PiliPlus/utils/request_utils.dart';
+ import 'package:PiliPlus/utils/storage_pref.dart';
++import 'package:PiliPlus/utils/vr_settings.dart';
+ import 'package:PiliPlus/utils/user_whitelist.dart';
+ import 'package:PiliPlus/utils/share_utils.dart';
+ import 'package:cached_network_image_ce/cached_network_image.dart';
+@@ -162,15 +163,18 @@ class AuthorPanel extends StatelessWidget {
+     Widget? moreBtn = isSave
+         ? null
+         : SizedBox(
+-            width: 32,
+-            height: 32,
++            width: 44 * VrSettings.menuButtonScale.value,
++            height: 48 * VrSettings.menuButtonScale.value,
+             child: IconButton(
+               tooltip: '更多',
+               style: const ButtonStyle(
+                 padding: WidgetStatePropertyAll(EdgeInsets.zero),
+               ),
+               onPressed: () => morePanel(context),
+-              icon: const Icon(Icons.more_vert_outlined, size: 18),
++              icon: Icon(
++                Icons.more_vert_outlined,
++                size: 24 * VrSettings.menuButtonScale.value,
++              ),
+             ),
+           );
+     final moduleTagText = !isDetail ? item.modules.moduleTag?.text : null;
+diff --git a/lib/pages/live_room/view.dart b/lib/pages/live_room/view.dart
+index c599bde..4d39c5b 100644
+--- a/lib/pages/live_room/view.dart
++++ b/lib/pages/live_room/view.dart
+@@ -58,6 +58,7 @@ import 'package:PiliPlus/utils/share_utils.dart';
+ import 'package:PiliPlus/utils/storage_pref.dart';
+ import 'package:PiliPlus/utils/theme_utils.dart';
+ import 'package:PiliPlus/utils/utils.dart';
++import 'package:PiliPlus/utils/vr_settings.dart';
+ import 'package:cached_network_image_ce/cached_network_image.dart';
+ import 'package:canvas_danmaku/danmaku_screen.dart';
+ import 'package:flutter/foundation.dart' show kDebugMode;
+@@ -593,8 +594,8 @@ class _LiveRoomPageState extends State<LiveRoomPage>
+                       right: -6,
+                       top: -6,
+                       child: iconButton(
+-                        size: 24,
+-                        iconSize: 14,
++                        size: VrSettings.liveScCloseSize.value,
++                        iconSize: (VrSettings.liveScCloseSize.value * 0.42).clamp(14.0, 24.0),
+                         bgColor: const Color(0xEEFFFFFF),
+                         iconColor: Colors.black54,
+                         icon: const Icon(Icons.clear),
+diff --git a/lib/pages/search/view.dart b/lib/pages/search/view.dart
+index 6912ced..a891b26 100644
+--- a/lib/pages/search/view.dart
++++ b/lib/pages/search/view.dart
+@@ -387,7 +387,7 @@ class _SearchPageState extends State<SearchPage> {
+         ),
+         style: const ButtonStyle(
+           visualDensity: .comfortable,
+-          tapTargetSize: .shrinkWrap,
++          tapTargetSize: .padded,
+           padding: WidgetStatePropertyAll(.zero),
+         ),
+         onPressed: () {
+diff --git a/lib/pages/setting/pages/vr_setting.dart b/lib/pages/setting/pages/vr_setting.dart
+new file mode 100644
+index 0000000..d093f98
+--- /dev/null
++++ b/lib/pages/setting/pages/vr_setting.dart
+@@ -0,0 +1,250 @@
++import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
++import 'package:PiliPlus/utils/vr_settings.dart';
++import 'package:get/get.dart';
++import 'package:material_ui/material_ui.dart';
++
++class VrSettingPage extends StatelessWidget {
++  const VrSettingPage({super.key, this.showAppBar = true});
++
++  final bool showAppBar;
++
++  @override
++  Widget build(BuildContext context) {
++    final body = ListView(
++      padding: const EdgeInsets.symmetric(vertical: 8),
++      children: [
++        const _SectionTitle('导航与滚动'),
++        Obx(
++          () => SwitchListTile(
++            title: const Text('全局透明边缘滚动条'),
++            subtitle: const Text('右侧悬浮透明热区，不占页面宽度，上下拖动平滑滚动'),
++            value: VrSettings.enableEdgeScroller.value,
++            onChanged: VrSettings.setEnableEdgeScroller,
++          ),
++        ),
++        Obx(
++          () => _SliderTile(
++            title: '滚动速度',
++            valueLabel: '${VrSettings.scrollSpeed.value.round()} px/s',
++            value: VrSettings.scrollSpeed.value.clamp(300.0, 2400.0),
++            min: 300.0,
++            max: 2400.0,
++            divisions: 21,
++            onChanged: VrSettings.setScrollSpeed,
++          ),
++        ),
++        Obx(
++          () => SwitchListTile(
++            title: const Text('全局底部返回胶囊'),
++            subtitle: const Text('二级页面底部居中显示「← 返回」，根标签页与全屏自动隐藏'),
++            value: VrSettings.enableBackPill.value,
++            onChanged: VrSettings.setEnableBackPill,
++          ),
++        ),
++        Obx(
++          () => _SliderTile(
++            title: '返回胶囊缩放',
++            valueLabel: '${VrSettings.backButtonScale.value.toStringAsFixed(1)}x',
++            value: VrSettings.backButtonScale.value.clamp(0.8, 1.8),
++            min: 0.8,
++            max: 1.8,
++            divisions: 10,
++            onChanged: VrSettings.setBackButtonScale,
++          ),
++        ),
++        const Divider(height: 20),
++        const _SectionTitle('悬停凝视与热区'),
++        Obx(
++          () => SwitchListTile(
++            title: const Text('全局悬停凝视高亮框'),
++            subtitle: const Text('跟随原生主题色与深浅模式（重启应用或切换主题后刷新主题色）'),
++            value: VrSettings.enableHoverHighlight.value,
++            onChanged: VrSettings.setEnableHoverHighlight,
++          ),
++        ),
++        Obx(
++          () => _SliderTile(
++            title: '按钮最小热区下限',
++            valueLabel: '${VrSettings.minTapTargetSize.value.round()} dp',
++            value: VrSettings.minTapTargetSize.value.clamp(44.0, 64.0),
++            min: 44.0,
++            max: 64.0,
++            divisions: 5,
++            onChanged: VrSettings.setMinTapTargetSize,
++          ),
++        ),
++        const Divider(height: 20),
++        const _SectionTitle('播放器与弹窗'),
++        Obx(
++          () => _SliderTile(
++            title: '视频进度条高度',
++            valueLabel: '${VrSettings.progressBarHeight.value.round()} px',
++            value: VrSettings.progressBarHeight.value.clamp(4.0, 28.0),
++            min: 4.0,
++            max: 28.0,
++            divisions: 24,
++            onChanged: VrSettings.setProgressBarHeight,
++          ),
++        ),
++        Obx(
++          () => _SliderTile(
++            title: '进度条滑块半径',
++            valueLabel: '${VrSettings.progressThumbRadius.value.round()} px',
++            value: VrSettings.progressThumbRadius.value.clamp(7.0, 30.0),
++            min: 7.0,
++            max: 30.0,
++            divisions: 23,
++            onChanged: VrSettings.setProgressThumbRadius,
++          ),
++        ),
++        Obx(
++          () => _SliderTile(
++            title: '拖动预览图缩放',
++            valueLabel: '${VrSettings.seekPreviewScale.value.toStringAsFixed(1)}x',
++            value: VrSettings.seekPreviewScale.value.clamp(1.0, 2.5),
++            min: 1.0,
++            max: 2.5,
++            divisions: 15,
++            onChanged: VrSettings.setSeekPreviewScale,
++          ),
++        ),
++        Obx(
++          () => _SliderTile(
++            title: '画质列表行高',
++            valueLabel: '${VrSettings.qualityListTileHeight.value.round()} dp',
++            value: VrSettings.qualityListTileHeight.value.clamp(40.0, 64.0),
++            min: 40.0,
++            max: 64.0,
++            divisions: 6,
++            onChanged: VrSettings.setQualityListTileHeight,
++          ),
++        ),
++        Obx(
++          () => _SliderTile(
++            title: '直播间 SC 关闭按钮尺寸',
++            valueLabel: '${VrSettings.liveScCloseSize.value.round()} dp',
++            value: VrSettings.liveScCloseSize.value.clamp(24.0, 56.0),
++            min: 24.0,
++            max: 56.0,
++            divisions: 8,
++            onChanged: VrSettings.setLiveScCloseSize,
++          ),
++        ),
++        const Divider(height: 20),
++        const _SectionTitle('卡片与快捷操作'),
++        Obx(
++          () => _SliderTile(
++            title: '卡片「⋮」按钮缩放',
++            valueLabel: '${VrSettings.menuButtonScale.value.toStringAsFixed(1)}x',
++            value: VrSettings.menuButtonScale.value.clamp(0.8, 1.5),
++            min: 0.8,
++            max: 1.5,
++            divisions: 7,
++            onChanged: VrSettings.setMenuButtonScale,
++          ),
++        ),
++        Obx(
++          () => SwitchListTile(
++            title: const Text('首页卡片封面右上角「稍后再看」'),
++            subtitle: const Text('在封面右上角显示半透明时钟按钮，一键加入稍后再看'),
++            value: VrSettings.enableCardWatchLater.value,
++            onChanged: VrSettings.setEnableCardWatchLater,
++          ),
++        ),
++        Obx(
++          () => SwitchListTile(
++            title: const Text('动态底栏「稍后再看」按钮'),
++            subtitle: const Text('在视频动态底栏点赞旁追加第 4 个同样式操作按钮'),
++            value: VrSettings.enableDynWatchLater.value,
++            onChanged: VrSettings.setEnableDynWatchLater,
++          ),
++        ),
++        const SizedBox(height: 16),
++        Padding(
++          padding: const EdgeInsets.symmetric(horizontal: 16),
++          child: OutlinedButton.icon(
++            onPressed: VrSettings.resetAll,
++            icon: const Icon(Icons.restore_rounded),
++            label: const Text('恢复 VR 默认设置'),
++          ),
++        ),
++        const SizedBox(height: 24),
++      ],
++    );
++
++    if (!showAppBar) return body;
++    return SimpleScaffold(
++      appBar: AppBar(title: const Text('VR 设置')),
++      body: body,
++    );
++  }
++}
++
++class _SectionTitle extends StatelessWidget {
++  const _SectionTitle(this.text);
++  final String text;
++
++  @override
++  Widget build(BuildContext context) {
++    return Padding(
++      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
++      child: Text(
++        text,
++        style: Theme.of(context).textTheme.labelLarge?.copyWith(
++          color: Theme.of(context).colorScheme.primary,
++        ),
++      ),
++    );
++  }
++}
++
++class _SliderTile extends StatelessWidget {
++  const _SliderTile({
++    required this.title,
++    required this.valueLabel,
++    required this.value,
++    required this.min,
++    required this.max,
++    required this.divisions,
++    required this.onChanged,
++  });
++
++  final String title;
++  final String valueLabel;
++  final double value;
++  final double min;
++  final double max;
++  final int divisions;
++  final ValueChanged<double> onChanged;
++
++  @override
++  Widget build(BuildContext context) {
++    final theme = Theme.of(context);
++    return Padding(
++      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
++      child: Column(
++        crossAxisAlignment: CrossAxisAlignment.start,
++        children: [
++          Row(
++            children: [
++              Expanded(child: Text(title, style: theme.textTheme.bodyLarge)),
++              Text(
++                valueLabel,
++                style: theme.textTheme.labelLarge?.copyWith(
++                  color: theme.colorScheme.primary,
++                ),
++              ),
++            ],
++          ),
++          Slider(
++            value: value,
++            min: min,
++            max: max,
++            divisions: divisions,
++            onChanged: onChanged,
++          ),
++        ],
++      ),
++    );
++  }
++}
+diff --git a/lib/pages/setting/view.dart b/lib/pages/setting/view.dart
+index 6f02352..eca7cf1 100644
+--- a/lib/pages/setting/view.dart
++++ b/lib/pages/setting/view.dart
+@@ -8,6 +8,7 @@ import 'package:PiliPlus/pages/about/view.dart';
+ import 'package:PiliPlus/pages/login/controller.dart';
+ import 'package:PiliPlus/pages/setting/common_setting.dart';
+ import 'package:PiliPlus/pages/setting/dynamics_setting.dart';
++import 'package:PiliPlus/pages/setting/pages/vr_setting.dart';
+ import 'package:PiliPlus/pages/setting/reply_setting.dart';
+ import 'package:PiliPlus/pages/setting/widgets/multi_select_dialog.dart';
+ import 'package:PiliPlus/pages/webdav/view.dart';
+@@ -90,6 +91,11 @@ class _SettingPageState extends State<SettingPage> {
+       subtitle: '震动、搜索、收藏、ai、代理、更新检查等',
+       icon: Icon(Icons.extension_outlined),
+     ),
++    _SettingsModel(
++      type: .vrSetting,
++      subtitle: '边缘滚动、返回胶囊、凝视反馈、热区与快捷操作',
++      icon: Icon(Icons.vrpano_outlined),
++    ),
+     _SettingsModel(
+       type: .webdavSetting,
+       icon: Icon(MdiIcons.databaseCogOutline),
+@@ -142,6 +148,7 @@ class _SettingPageState extends State<SettingPage> {
+                         settingType: _type,
+                         showAppBar: false,
+                       ),
++                      .vrSetting => const VrSettingPage(showAppBar: false),
+                       .webdavSetting => const WebDavSettingPage(
+                         showAppBar: false,
+                       ),
+@@ -173,6 +180,7 @@ class _SettingPageState extends State<SettingPage> {
+           .dmSetting ||
+           .styleSetting ||
+           .extraSetting => CommonSetting(settingType: type),
++          .vrSetting => const VrSettingPage(),
+           .webdavSetting => const WebDavSettingPage(),
+           .about => const AboutPage(),
+         },
+diff --git a/lib/pages/video/widgets/header_control.dart b/lib/pages/video/widgets/header_control.dart
+index d527923..b0a35fd 100644
+--- a/lib/pages/video/widgets/header_control.dart
++++ b/lib/pages/video/widgets/header_control.dart
+@@ -55,6 +55,7 @@ import 'package:PiliPlus/utils/storage_utils.dart';
+ import 'package:PiliPlus/utils/subtitle_utils.dart';
+ import 'package:PiliPlus/utils/utils.dart';
+ import 'package:PiliPlus/utils/video_utils.dart';
++import 'package:PiliPlus/utils/vr_settings.dart';
+ import 'package:battery_plus/battery_plus.dart';
+ import 'package:canvas_danmaku/canvas_danmaku.dart';
+ import 'package:collection/collection.dart';
+@@ -1187,7 +1188,7 @@ class HeaderControlState extends State<HeaderControl>
+                     final item = videoFormat[index];
+                     final isCurr = currentVideoQa.code == item.quality;
+                     return ListTile(
+-                      dense: true,
++                      minTileHeight: VrSettings.qualityListTileHeight.value,
+                       onTap: () {
+                         if (isCurr) {
+                           return;
+diff --git a/lib/plugin/pl_player/view/view.dart b/lib/plugin/pl_player/view/view.dart
+index 258cb79..08fd932 100644
+--- a/lib/plugin/pl_player/view/view.dart
++++ b/lib/plugin/pl_player/view/view.dart
+@@ -39,6 +39,7 @@ import 'package:PiliPlus/pages/video/post_panel/popup_menu_text.dart';
+ import 'package:PiliPlus/pages/video/post_panel/view.dart';
+ import 'package:PiliPlus/pages/video/widgets/header_control.dart';
+ import 'package:PiliPlus/plugin/pl_player/controller.dart';
++import 'package:PiliPlus/utils/vr_settings.dart';
+ import 'package:PiliPlus/plugin/pl_player/models/bottom_control_type.dart';
+ import 'package:PiliPlus/plugin/pl_player/models/data_status.dart';
+ import 'package:PiliPlus/plugin/pl_player/models/double_tap_type.dart';
+diff --git a/lib/plugin/pl_player/view/widgets.dart b/lib/plugin/pl_player/view/widgets.dart
+index d365c93..1335e0d 100644
+--- a/lib/plugin/pl_player/view/widgets.dart
++++ b/lib/plugin/pl_player/view/widgets.dart
+@@ -115,10 +115,16 @@ Widget buildSeekPreviewWidget(
+       }
+ 
+       try {
+-        final height = desktopSeekPreviewHeight(
++        final previewScale = VrSettings.seekPreviewScale.value;
++        double height = desktopSeekPreviewHeight(
+           plPlayerController,
+           maxHeight,
+-        );
++        ) * previewScale;
++        final double maxPreviewHeight = maxHeight * 0.6;
++        if (maxPreviewHeight > 50) {
++          height = math.min(height, maxPreviewHeight);
++        }
++        final double maxPreviewWidth = maxWidth * 0.55;
+ 
+         Widget positionPreview(Widget child, double width) {
+           final previewValue =
+@@ -164,10 +170,14 @@ Widget buildSeekPreviewWidget(
+         final int totalPerImage = data.totalPerImage;
+         double imgXSize = data.imgXSize;
+         double imgYSize = data.imgYSize;
+-        final width = desktopSeekPreviewWidth(
++        final rawWidth = desktopSeekPreviewWidth(
+           plPlayerController,
+           maxHeight,
+-        );
++        ) * previewScale;
++        final width = math.min(rawWidth, maxPreviewWidth);
++        if (rawWidth > maxPreviewWidth && rawWidth > 0) {
++          height *= maxPreviewWidth / rawWidth;
++        }
+ 
+         return positionPreview(
+           Obx(
+diff --git a/lib/plugin/pl_player/widgets/bottom_control.dart b/lib/plugin/pl_player/widgets/bottom_control.dart
+index 2c1c1b0..4f3ba5b 100644
+--- a/lib/plugin/pl_player/widgets/bottom_control.dart
++++ b/lib/plugin/pl_player/widgets/bottom_control.dart
+@@ -6,6 +6,7 @@ import 'package:PiliPlus/plugin/pl_player/view/view.dart';
+ import 'package:PiliPlus/utils/extension/theme_ext.dart';
+ import 'package:PiliPlus/utils/feed_back.dart';
+ import 'package:PiliPlus/utils/platform_utils.dart';
++import 'package:PiliPlus/utils/vr_settings.dart';
+ import 'package:get/get.dart';
+ import 'package:material_ui/material_ui.dart';
+ 
+@@ -95,8 +96,8 @@ class BottomControl extends StatelessWidget {
+                         bufferedBarColor: bufferedBarColor,
+                         thumbColor: primary,
+                         thumbGlowColor: thumbGlowColor,
+-                        barHeight: desktopProgressBarHeight,
+-                        thumbRadius: desktopProgressThumbRadius,
++                        barHeight: VrSettings.progressBarHeight.value,
++                        thumbRadius: VrSettings.progressThumbRadius.value,
+                         thumbGlowRadius: 25,
+                         minHeight: isDesktop
+                             ? desktopProgressInteractiveHeight
+diff --git a/lib/utils/theme_utils.dart b/lib/utils/theme_utils.dart
+index eb66a3b..2e5a9c3 100644
+--- a/lib/utils/theme_utils.dart
++++ b/lib/utils/theme_utils.dart
+@@ -1,6 +1,7 @@
+ import 'package:PiliPlus/common/style.dart';
+ import 'package:PiliPlus/utils/extension/theme_ext.dart';
+ import 'package:PiliPlus/utils/storage_pref.dart';
++import 'package:PiliPlus/utils/vr_settings.dart';
+ import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoThemeData;
+ import 'package:flutter/foundation.dart' show PlatformDispatcher;
+ import 'package:material_ui/material_ui.dart';
+@@ -61,6 +62,15 @@ abstract final class ThemeUtils {
+       colorScheme: colorScheme,
+       fontFamily: fontFamily,
+       textTheme: textTheme,
++      hoverColor: VrSettings.enableHoverHighlight.value
++          ? colorScheme.primary.withValues(alpha: isDark ? 0.16 : 0.11)
++          : null,
++      focusColor: VrSettings.enableHoverHighlight.value
++          ? colorScheme.primary.withValues(alpha: isDark ? 0.22 : 0.16)
++          : null,
++      highlightColor: VrSettings.enableHoverHighlight.value
++          ? colorScheme.primary.withValues(alpha: isDark ? 0.14 : 0.09)
++          : null,
+       appBarTheme: AppBarTheme(
+         elevation: 0,
+         titleSpacing: 0,
+@@ -112,6 +122,32 @@ abstract final class ThemeUtils {
+           borderRadius: BorderRadius.all(Radius.circular(12)),
+         ),
+         controlAffinity: .leading,
++        minVerticalPadding: 10,
++      ),
++      iconButtonTheme: IconButtonThemeData(
++        style: ButtonStyle(
++          tapTargetSize: MaterialTapTargetSize.padded,
++          minimumSize: WidgetStatePropertyAll(
++            Size(
++              VrSettings.minTapTargetSize.value,
++              VrSettings.minTapTargetSize.value,
++            ),
++          ),
++          side: WidgetStateProperty.resolveWith((states) {
++            if (VrSettings.enableHoverHighlight.value &&
++                (states.contains(WidgetState.hovered) ||
++                    states.contains(WidgetState.focused))) {
++              return BorderSide(
++                color: colorScheme.primary.withValues(alpha: isDark ? 0.85 : 0.72),
++                width: 1.5,
++              );
++            }
++            return null;
++          }),
++          shape: const WidgetStatePropertyAll(
++            RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(999))),
++          ),
++        ),
+       ),
+       cardTheme: CardThemeData(
+         elevation: 1,
+@@ -162,7 +198,7 @@ abstract final class ThemeUtils {
+       ),
+       switchTheme: const SwitchThemeData(
+         padding: .zero,
+-        materialTapTargetSize: .shrinkWrap,
++        materialTapTargetSize: .padded,
+         thumbIcon: WidgetStateProperty<Icon?>.fromMap(
+           <WidgetStatesConstraint, Icon?>{
+             WidgetState.selected: Icon(Icons.done),
+diff --git a/lib/utils/vr_settings.dart b/lib/utils/vr_settings.dart
+new file mode 100644
+index 0000000..bc3a880
+--- /dev/null
++++ b/lib/utils/vr_settings.dart
+@@ -0,0 +1,192 @@
++import 'package:PiliPlus/utils/storage.dart';
++import 'package:get/get.dart';
++
++/// VR / 眼动交互参数（独立存放于 GStorage.setting 字符串键，零侵入上游 StorageKey/Pref）。
++class VrSettings {
++  VrSettings._();
++
++  static const String _kEnableEdgeScroller = 'vr_enable_edge_scroller';
++  static const String _kScrollSpeed = 'vr_scroll_speed';
++  static const String _kEnableBackPill = 'vr_enable_back_pill';
++  static const String _kBackButtonScale = 'vr_back_button_scale';
++  static const String _kProgressBarHeight = 'vr_progress_bar_height';
++  static const String _kProgressThumbRadius = 'vr_progress_thumb_radius';
++  static const String _kSeekPreviewScale = 'vr_seek_preview_scale';
++  static const String _kMenuButtonScale = 'vr_menu_button_scale';
++  static const String _kEnableHoverHighlight = 'vr_enable_hover_highlight';
++  static const String _kMinTapTargetSize = 'vr_min_tap_target_size';
++  static const String _kQualityListTileHeight = 'vr_quality_list_tile_height';
++  static const String _kEnableCardWatchLater = 'vr_enable_card_watch_later';
++  static const String _kEnableDynWatchLater = 'vr_enable_dyn_watch_later';
++  static const String _kLiveScCloseSize = 'vr_live_sc_close_size';
++
++  static const bool defaultEnableEdgeScroller = true;
++  static const double defaultScrollSpeed = 1200.0;
++  static const bool defaultEnableBackPill = true;
++  static const double defaultBackButtonScale = 1.0;
++  static const double defaultProgressBarHeight = 16.0;
++  static const double defaultProgressThumbRadius = 18.0;
++  static const double defaultSeekPreviewScale = 1.6;
++  static const double defaultMenuButtonScale = 1.0;
++  static const bool defaultEnableHoverHighlight = true;
++  static const double defaultMinTapTargetSize = 48.0;
++  static const double defaultQualityListTileHeight = 56.0;
++  static const bool defaultEnableCardWatchLater = true;
++  static const bool defaultEnableDynWatchLater = true;
++  static const double defaultLiveScCloseSize = 48.0;
++
++  static final RxBool enableEdgeScroller = _readBool(
++    _kEnableEdgeScroller,
++    defaultEnableEdgeScroller,
++  ).obs;
++  static final RxDouble scrollSpeed = _readDouble(
++    _kScrollSpeed,
++    defaultScrollSpeed,
++  ).obs;
++  static final RxBool enableBackPill = _readBool(
++    _kEnableBackPill,
++    defaultEnableBackPill,
++  ).obs;
++  static final RxDouble backButtonScale = _readDouble(
++    _kBackButtonScale,
++    defaultBackButtonScale,
++  ).obs;
++  static final RxDouble progressBarHeight = _readDouble(
++    _kProgressBarHeight,
++    defaultProgressBarHeight,
++  ).obs;
++  static final RxDouble progressThumbRadius = _readDouble(
++    _kProgressThumbRadius,
++    defaultProgressThumbRadius,
++  ).obs;
++  static final RxDouble seekPreviewScale = _readDouble(
++    _kSeekPreviewScale,
++    defaultSeekPreviewScale,
++  ).obs;
++  static final RxDouble menuButtonScale = _readDouble(
++    _kMenuButtonScale,
++    defaultMenuButtonScale,
++  ).obs;
++  static final RxBool enableHoverHighlight = _readBool(
++    _kEnableHoverHighlight,
++    defaultEnableHoverHighlight,
++  ).obs;
++  static final RxDouble minTapTargetSize = _readDouble(
++    _kMinTapTargetSize,
++    defaultMinTapTargetSize,
++  ).obs;
++  static final RxDouble qualityListTileHeight = _readDouble(
++    _kQualityListTileHeight,
++    defaultQualityListTileHeight,
++  ).obs;
++  static final RxBool enableCardWatchLater = _readBool(
++    _kEnableCardWatchLater,
++    defaultEnableCardWatchLater,
++  ).obs;
++  static final RxBool enableDynWatchLater = _readBool(
++    _kEnableDynWatchLater,
++    defaultEnableDynWatchLater,
++  ).obs;
++  static final RxDouble liveScCloseSize = _readDouble(
++    _kLiveScCloseSize,
++    defaultLiveScCloseSize,
++  ).obs;
++
++  static bool _readBool(String key, bool fallback) {
++    final v = GStorage.setting.get(key);
++    return v is bool ? v : fallback;
++  }
++
++  static double _readDouble(String key, double fallback) {
++    final v = GStorage.setting.get(key);
++    if (v is num) return v.toDouble();
++    return fallback;
++  }
++
++  static Future<void> setEnableEdgeScroller(bool value) async {
++    enableEdgeScroller.value = value;
++    await GStorage.setting.put(_kEnableEdgeScroller, value);
++  }
++
++  static Future<void> setScrollSpeed(double value) async {
++    scrollSpeed.value = value;
++    await GStorage.setting.put(_kScrollSpeed, value);
++  }
++
++  static Future<void> setEnableBackPill(bool value) async {
++    enableBackPill.value = value;
++    await GStorage.setting.put(_kEnableBackPill, value);
++  }
++
++  static Future<void> setBackButtonScale(double value) async {
++    backButtonScale.value = value;
++    await GStorage.setting.put(_kBackButtonScale, value);
++  }
++
++  static Future<void> setProgressBarHeight(double value) async {
++    progressBarHeight.value = value;
++    await GStorage.setting.put(_kProgressBarHeight, value);
++  }
++
++  static Future<void> setProgressThumbRadius(double value) async {
++    progressThumbRadius.value = value;
++    await GStorage.setting.put(_kProgressThumbRadius, value);
++  }
++
++  static Future<void> setSeekPreviewScale(double value) async {
++    seekPreviewScale.value = value;
++    await GStorage.setting.put(_kSeekPreviewScale, value);
++  }
++
++  static Future<void> setMenuButtonScale(double value) async {
++    menuButtonScale.value = value;
++    await GStorage.setting.put(_kMenuButtonScale, value);
++  }
++
++  static Future<void> setEnableHoverHighlight(bool value) async {
++    enableHoverHighlight.value = value;
++    await GStorage.setting.put(_kEnableHoverHighlight, value);
++  }
++
++  static Future<void> setMinTapTargetSize(double value) async {
++    minTapTargetSize.value = value;
++    await GStorage.setting.put(_kMinTapTargetSize, value);
++  }
++
++  static Future<void> setQualityListTileHeight(double value) async {
++    qualityListTileHeight.value = value;
++    await GStorage.setting.put(_kQualityListTileHeight, value);
++  }
++
++  static Future<void> setEnableCardWatchLater(bool value) async {
++    enableCardWatchLater.value = value;
++    await GStorage.setting.put(_kEnableCardWatchLater, value);
++  }
++
++  static Future<void> setEnableDynWatchLater(bool value) async {
++    enableDynWatchLater.value = value;
++    await GStorage.setting.put(_kEnableDynWatchLater, value);
++  }
++
++  static Future<void> setLiveScCloseSize(double value) async {
++    liveScCloseSize.value = value;
++    await GStorage.setting.put(_kLiveScCloseSize, value);
++  }
++
++  static Future<void> resetAll() async {
++    await setEnableEdgeScroller(defaultEnableEdgeScroller);
++    await setScrollSpeed(defaultScrollSpeed);
++    await setEnableBackPill(defaultEnableBackPill);
++    await setBackButtonScale(defaultBackButtonScale);
++    await setProgressBarHeight(defaultProgressBarHeight);
++    await setProgressThumbRadius(defaultProgressThumbRadius);
++    await setSeekPreviewScale(defaultSeekPreviewScale);
++    await setMenuButtonScale(defaultMenuButtonScale);
++    await setEnableHoverHighlight(defaultEnableHoverHighlight);
++    await setMinTapTargetSize(defaultMinTapTargetSize);
++    await setQualityListTileHeight(defaultQualityListTileHeight);
++    await setEnableCardWatchLater(defaultEnableCardWatchLater);
++    await setEnableDynWatchLater(defaultEnableDynWatchLater);
++    await setLiveScCloseSize(defaultLiveScCloseSize);
++  }
++}
