@@ -139,9 +139,10 @@ jobs:
 
       - name: Apply upstream Flutter patches
         working-directory: upstream
+        env:
+          GITHUB_WORKSPACE: ${{ github.workspace }}/upstream
         shell: pwsh
         run: lib/scripts/patch.ps1 android
-        continue-on-error: true
 
       - name: Configure Android signing keystore
         working-directory: upstream
