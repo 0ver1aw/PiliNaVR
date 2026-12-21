@@ -140,7 +140,7 @@ jobs:
       - name: Apply upstream Flutter patches
         working-directory: upstream
         env:
-          GITHUB_WORKSPACE: ${{ github.workspace }}/upstream
+          GITHUB_WORKSPACE: ${{ github.workspace }}/repo
         shell: pwsh
         run: lib/scripts/patch.ps1 android
 
