@@ -46,57 +46,61 @@ index 46a9625..03aaee0 100644
                onRemove: onRemove,
              ),
 diff --git a/lib/common/widgets/video_card/video_card_v.dart b/lib/common/widgets/video_card/video_card_v.dart
-index 11f9d1e..3bc44e0 100644
+index 11f9d1e..0598a4a 100644
 --- a/lib/common/widgets/video_card/video_card_v.dart
 +++ b/lib/common/widgets/video_card/video_card_v.dart
-@@ -5,6 +5,7 @@ import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
- import 'package:PiliPlus/common/widgets/stat/stat.dart';
- import 'package:PiliPlus/common/widgets/video_popup_menu.dart';
- import 'package:PiliPlus/http/search.dart';
-+import 'package:PiliPlus/http/user.dart';
- import 'package:PiliPlus/models/home/rcmd/result.dart';
- import 'package:PiliPlus/models/model_rec_video_item.dart';
- import 'package:PiliPlus/models_new/video/video_detail/dimension.dart';
-@@ -17,6 +18,7 @@ import 'package:PiliPlus/utils/page_utils.dart';
+@@ -17,6 +17,8 @@ import 'package:PiliPlus/utils/page_utils.dart';
  import 'package:PiliPlus/utils/platform_utils.dart';
  import 'package:PiliPlus/utils/global_data.dart';
  import 'package:PiliPlus/utils/storage_pref.dart';
 +import 'package:PiliPlus/utils/vr_settings.dart';
++import 'package:get/get.dart';
  import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
  import 'package:intl/intl.dart';
  import 'package:material_ui/material_ui.dart';
-@@ -136,6 +138,30 @@ class VideoCardV extends StatelessWidget {
+@@ -136,6 +138,41 @@ class VideoCardV extends StatelessWidget {
                                type: .error,
                                fontSize: 10,
                              ),
-+                          if (VrSettings.enableCardWatchLater.value &&
-+                              videoItem.goto == 'av' &&
-+                              videoItem.bvid != null)
++                          if (videoItem.goto == 'av' && videoItem.bvid != null)
 +                            Positioned(
 +                              top: 6,
 +                              right: 6,
-+                              child: Material(
-+                                color: Colors.black.withValues(alpha: 0.58),
-+                                borderRadius: BorderRadius.circular(999),
-+                                clipBehavior: Clip.antiAlias,
-+                                child: InkWell(
-+                                  onTap: () => UserHttp.toViewLater(bvid: videoItem.bvid!),
-+                                  child: const SizedBox(
-+                                    width: 36,
-+                                    height: 32,
-+                                    child: Icon(
-+                                      Icons.watch_later_outlined,
-+                                      size: 18,
-+                                      color: Colors.white,
++                              child: Obx(() {
++                                if (!VrSettings.enableCardWatchLater.value) {
++                                  return const SizedBox.shrink();
++                                }
++                                final saved = VrWatchLater.isSaved(videoItem.bvid);
++                                final primary = Theme.of(context).colorScheme.primary;
++                                return Material(
++                                  color: saved
++                                      ? primary.withValues(alpha: 0.9)
++                                      : Colors.black.withValues(alpha: 0.58),
++                                  borderRadius: BorderRadius.circular(999),
++                                  clipBehavior: Clip.antiAlias,
++                                  child: InkWell(
++                                    onTap: () => VrWatchLater.toggle(
++                                      bvid: videoItem.bvid,
++                                    ),
++                                    child: SizedBox(
++                                      width: 38,
++                                      height: 34,
++                                      child: Icon(
++                                        saved
++                                            ? Icons.watch_later
++                                            : Icons.watch_later_outlined,
++                                        size: 18,
++                                        color: Colors.white,
++                                      ),
 +                                    ),
 +                                  ),
-+                                ),
-+                              ),
++                                );
++                              }),
 +                            ),
                          ],
                        );
                      },
-@@ -148,12 +174,12 @@ class VideoCardV extends StatelessWidget {
+@@ -148,12 +185,12 @@ class VideoCardV extends StatelessWidget {
          ),
          if (videoItem.goto == 'av')
            Positioned(
@@ -114,7 +118,7 @@ index 11f9d1e..3bc44e0 100644
                videoItem: videoItem,
                onRemove: onRemove,
              ),
-@@ -232,7 +258,8 @@ class VideoCardV extends StatelessWidget {
+@@ -232,7 +269,8 @@ class VideoCardV extends StatelessWidget {
                      ),
                    ),
                  ),
@@ -124,7 +128,7 @@ index 11f9d1e..3bc44e0 100644
                ],
              ),
            ],
-@@ -275,7 +302,11 @@ class VideoCardV extends StatelessWidget {
+@@ -275,7 +313,11 @@ class VideoCardV extends StatelessWidget {
                ),
              ),
            ),
@@ -139,32 +143,105 @@ index 11f9d1e..3bc44e0 100644
      );
 diff --git a/lib/common/widgets/vr_global_overlay.dart b/lib/common/widgets/vr_global_overlay.dart
 new file mode 100644
-index 0000000..a9af61e
+index 0000000..1bf435c
 --- /dev/null
 +++ b/lib/common/widgets/vr_global_overlay.dart
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,358 @@
 +import 'package:PiliPlus/utils/vr_settings.dart';
 +import 'package:flutter/gestures.dart';
 +import 'package:flutter/scheduler.dart';
 +import 'package:get/get.dart';
 +import 'package:material_ui/material_ui.dart';
 +
++/// 响应式路由观察者：修复 Get.routing.route 非 Rx 导致二级页面返回胶囊不刷新的 Bug。
++class VrRouteObserver extends NavigatorObserver {
++  VrRouteObserver._();
++  static final VrRouteObserver instance = VrRouteObserver._();
++
++  static final RxInt routeVersion = 0.obs;
++
++  void _bump() {
++    WidgetsBinding.instance.addPostFrameCallback((_) {
++      routeVersion.value++;
++    });
++  }
++
++  @override
++  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => _bump();
++
++  @override
++  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => _bump();
++
++  @override
++  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) => _bump();
++
++  @override
++  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) =>
++      _bump();
++}
++
 +/// 全局 VR 悬浮层（零占位、不压缩页面宽度）：
-+/// 1. 右侧透明边缘摇杆（1C + 2B）：向上/下拖动持续向屏幕中心派发 PointerScrollEvent
-+/// 2. 底部居中返回胶囊（2A）：黑名单制，在所有非根页面/非全屏页面显示水平胶囊「← 返回」
-+class VrGlobalOverlay extends StatelessWidget {
++/// 1. 眼动/指针悬停光环指示器（IgnorePointer，捕获所有 PointerHoverEvent）
++/// 2. 右侧大号透明摇杆手柄：一眼可见、好抓，上下拖动向屏幕中心派发 PointerScrollEvent
++/// 3. 底部居中返回胶囊：由 VrRouteObserver 驱动，所有可返回的二级页面必现
++class VrGlobalOverlay extends StatefulWidget {
 +  const VrGlobalOverlay({super.key, required this.child});
 +
 +  final Widget child;
 +
 +  @override
++  State<VrGlobalOverlay> createState() => _VrGlobalOverlayState();
++}
++
++class _VrGlobalOverlayState extends State<VrGlobalOverlay> {
++  Offset? _hoverPos;
++
++  void _onHover(PointerHoverEvent event) {
++    if (!VrSettings.enableHoverHighlight.value) return;
++    setState(() => _hoverPos = event.position);
++  }
++
++  @override
 +  Widget build(BuildContext context) {
-+    return Stack(
-+      children: [
-+        child,
-+        const _VrGhostEdgeScroller(),
-+        const _VrBackPillOverlay(),
-+      ],
++    final colorScheme = Theme.of(context).colorScheme;
++    return Listener(
++      behavior: HitTestBehavior.translucent,
++      onPointerHover: _onHover,
++      onPointerDown: (_) {
++        if (_hoverPos != null) setState(() => _hoverPos = null);
++      },
++      child: Stack(
++        children: [
++          widget.child,
++          if (_hoverPos != null && VrSettings.enableHoverHighlight.value)
++            Positioned(
++              left: _hoverPos!.dx - 22,
++              top: _hoverPos!.dy - 22,
++              child: IgnorePointer(
++                child: Container(
++                  width: 44,
++                  height: 44,
++                  decoration: BoxDecoration(
++                    shape: BoxShape.circle,
++                    color: colorScheme.primary.withValues(alpha: 0.14),
++                    border: Border.all(
++                      color: colorScheme.primary.withValues(alpha: 0.85),
++                      width: 2,
++                    ),
++                    boxShadow: [
++                      BoxShadow(
++                        color: colorScheme.primary.withValues(alpha: 0.25),
++                        blurRadius: 10,
++                      ),
++                    ],
++                  ),
++                ),
++              ),
++            ),
++          const _VrGhostEdgeScroller(),
++          const _VrBackPillOverlay(),
++        ],
++      ),
 +    );
 +  }
 +}
@@ -241,7 +318,7 @@ index 0000000..a9af61e
 +    _deltaY = (details.globalPosition.dy - _startY).clamp(-_maxPull, _maxPull);
 +  }
 +
-+  void _endDrag([DragEndDetails? _]) {
++  void _endDrag() {
 +    if (_ticker.isActive) {
 +      _ticker.stop();
 +    }
@@ -260,30 +337,76 @@ index 0000000..a9af61e
 +      if (!VrSettings.enableEdgeScroller.value) {
 +        return const SizedBox.shrink();
 +      }
++      final colorScheme = Theme.of(context).colorScheme;
++      final fg = _dragging ? colorScheme.primary : colorScheme.onSurface;
++      final media = MediaQuery.sizeOf(context);
++      final top = (media.height - 260).clamp(40.0, double.infinity) / 2;
 +      return Positioned(
-+        top: 88,
-+        bottom: 88,
++        top: top,
 +        right: 0,
-+        width: 44,
++        width: 72,
++        height: 260,
 +        child: GestureDetector(
 +          behavior: HitTestBehavior.translucent,
 +          onVerticalDragStart: _startDrag,
 +          onVerticalDragUpdate: _updateDrag,
-+          onVerticalDragEnd: _endDrag,
-+          onVerticalDragCancel: () => _endDrag(),
-+          child: AnimatedContainer(
-+            duration: const Duration(milliseconds: 120),
++          onVerticalDragEnd: (_) => _endDrag(),
++          onVerticalDragCancel: _endDrag,
++          child: Align(
 +            alignment: Alignment.centerRight,
-+            padding: const EdgeInsets.only(right: 4),
-+            child: AnimatedOpacity(
-+              duration: const Duration(milliseconds: 120),
-+              opacity: _dragging ? 0.55 : 0.14,
-+              child: Container(
-+                width: _dragging ? 8 : 5,
-+                height: _dragging ? 96 : 64,
-+                decoration: BoxDecoration(
-+                  color: Theme.of(context).colorScheme.onSurface,
-+                  borderRadius: BorderRadius.circular(999),
++            child: Padding(
++              padding: const EdgeInsets.only(right: 6),
++              child: AnimatedOpacity(
++                duration: const Duration(milliseconds: 120),
++                opacity: _dragging ? 0.9 : 0.48,
++                child: AnimatedContainer(
++                  duration: const Duration(milliseconds: 120),
++                  width: _dragging ? 28 : 22,
++                  height: _dragging ? 148 : 128,
++                  decoration: BoxDecoration(
++                    color: colorScheme.surfaceContainerHighest.withValues(
++                      alpha: 0.85,
++                    ),
++                    borderRadius: BorderRadius.circular(999),
++                    border: Border.all(
++                      color: _dragging
++                          ? colorScheme.primary
++                          : colorScheme.outline.withValues(alpha: 0.7),
++                      width: _dragging ? 2.0 : 1.5,
++                    ),
++                    boxShadow: const [
++                      BoxShadow(
++                        color: Color(0x44000000),
++                        blurRadius: 10,
++                        offset: Offset(0, 2),
++                      ),
++                    ],
++                  ),
++                  child: Column(
++                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
++                    children: [
++                      Icon(
++                        Icons.keyboard_arrow_up_rounded,
++                        size: 16,
++                        color: fg,
++                      ),
++                      Container(
++                        width: 4,
++                        height: 26,
++                        decoration: BoxDecoration(
++                          color: _dragging
++                              ? fg
++                              : fg.withValues(alpha: 0.6),
++                          borderRadius: BorderRadius.circular(999),
++                        ),
++                      ),
++                      Icon(
++                        Icons.keyboard_arrow_down_rounded,
++                        size: 16,
++                        color: fg,
++                      ),
++                    ],
++                  ),
 +                ),
 +              ),
 +            ),
@@ -297,7 +420,7 @@ index 0000000..a9af61e
 +class _VrBackPillOverlay extends StatelessWidget {
 +  const _VrBackPillOverlay();
 +
-+  /// 黑名单：根页面和不需要返回胶囊的页面（全屏播放器由手势退出）。
++  /// 黑名单：根页面和不需要返回胶囊的页面。
 +  static const Set<String> _hiddenRoutes = {
 +    '/',
 +    '/main',
@@ -307,23 +430,24 @@ index 0000000..a9af61e
 +  };
 +
 +  bool _shouldShow(BuildContext context) {
++    final nav = Get.key.currentState;
++    if (nav == null || !nav.canPop()) return false;
 +    final route = Get.currentRoute;
 +    if (_hiddenRoutes.contains(route)) return false;
 +    final media = MediaQuery.maybeOf(context);
 +    if (media != null && media.viewInsets.bottom > 0) return false;
-+    final nav = Get.key.currentState;
-+    if (nav == null) return false;
-+    return nav.canPop();
++    return true;
 +  }
 +
 +  @override
 +  Widget build(BuildContext context) {
 +    return Obx(() {
++      // 真正订阅路由变化
++      VrRouteObserver.routeVersion.value;
 +      if (!VrSettings.enableBackPill.value) {
 +        return const SizedBox.shrink();
 +      }
 +      final scale = VrSettings.backButtonScale.value;
-+      Get.routing.route;
 +      if (!_shouldShow(context)) {
 +        return const SizedBox.shrink();
 +      }
@@ -332,13 +456,13 @@ index 0000000..a9af61e
 +      return Positioned(
 +        left: 0,
 +        right: 0,
-+        bottom: bottomInset + 14,
++        bottom: bottomInset + 18,
 +        child: Center(
 +          child: Transform.scale(
 +            scale: scale,
 +            child: Material(
-+              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.9),
-+              elevation: 6,
++              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.94),
++              elevation: 8,
 +              borderRadius: BorderRadius.circular(999),
 +              clipBehavior: Clip.antiAlias,
 +              child: InkWell(
@@ -350,22 +474,22 @@ index 0000000..a9af61e
 +                },
 +                child: Padding(
 +                  padding: const EdgeInsets.symmetric(
-+                    horizontal: 22,
-+                    vertical: 11,
++                    horizontal: 24,
++                    vertical: 12,
 +                  ),
 +                  child: Row(
 +                    mainAxisSize: MainAxisSize.min,
 +                    children: [
 +                      Icon(
 +                        Icons.arrow_back_rounded,
-+                        size: 20,
++                        size: 22,
 +                        color: colorScheme.onSurface,
 +                      ),
 +                      const SizedBox(width: 8),
 +                      Text(
 +                        '返回',
 +                        style: TextStyle(
-+                          fontSize: 15,
++                          fontSize: 16,
 +                          fontWeight: FontWeight.w600,
 +                          color: colorScheme.onSurface,
 +                        ),
@@ -382,7 +506,7 @@ index 0000000..a9af61e
 +  }
 +}
 diff --git a/lib/main.dart b/lib/main.dart
-index 544fe77..240bcf9 100644
+index 544fe77..6f5be8d 100644
 --- a/lib/main.dart
 +++ b/lib/main.dart
 @@ -3,6 +3,7 @@ import 'dart:io';
@@ -393,7 +517,15 @@ index 544fe77..240bcf9 100644
  import 'package:PiliPlus/common/widgets/custom_toast.dart';
  import 'package:PiliPlus/common/widgets/route_aware_mixin.dart';
  import 'package:PiliPlus/common/widgets/scale_app.dart';
-@@ -381,7 +382,7 @@ class MyApp extends StatelessWidget {
+@@ -320,6 +321,7 @@ class MyApp extends StatelessWidget {
+       navigatorObservers: [
+         routeObserver,
+         routeStackObserver,
++        VrRouteObserver.instance,
+         FlutterSmartDialog.observer,
+       ],
+       scrollBehavior: PlatformUtils.isDesktop
+@@ -381,7 +383,7 @@ class MyApp extends StatelessWidget {
      }
      return BackDetector(
        onBack: onAppBack,
@@ -423,37 +555,45 @@ index 22174c0..fba622e 100644
    };
  }
 diff --git a/lib/pages/dynamics/widgets/action_panel.dart b/lib/pages/dynamics/widgets/action_panel.dart
-index b66d9aa..cc48cdc 100644
+index b66d9aa..2bbbea1 100644
 --- a/lib/pages/dynamics/widgets/action_panel.dart
 +++ b/lib/pages/dynamics/widgets/action_panel.dart
-@@ -1,6 +1,8 @@
+@@ -1,9 +1,11 @@
  import 'package:PiliPlus/models/dynamics/result.dart';
  import 'package:PiliPlus/pages/dynamics_repost/view.dart';
  import 'package:PiliPlus/utils/num_utils.dart';
-+import 'package:PiliPlus/http/user.dart';
 +import 'package:PiliPlus/utils/vr_settings.dart';
  import 'package:PiliPlus/utils/page_utils.dart';
  import 'package:PiliPlus/utils/request_utils.dart';
  import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-@@ -133,6 +135,21 @@ class ActionPanel extends StatelessWidget {
++import 'package:get/get.dart';
+ import 'package:material_ui/material_ui.dart';
+ 
+ class ActionPanel extends StatelessWidget {
+@@ -133,6 +135,26 @@ class ActionPanel extends StatelessWidget {
              },
            ),
          ),
-+        if (VrSettings.enableDynWatchLater.value)
-+          if (item.modules.moduleDynamic?.major?.archive?.bvid case final bvid?)
-+            Expanded(
-+              child: TextButton.icon(
-+                onPressed: () => UserHttp.toViewLater(bvid: bvid),
-+                icon: Icon(
-+                  Icons.watch_later_outlined,
-+                  size: 18,
-+                  color: outline,
-+                  semanticLabel: '稍后再看',
-+                ),
-+                style: btnStyle,
-+                label: const Text('稍后再看'),
++        if (item.modules.moduleDynamic?.major?.archive?.bvid case final bvid?)
++          Obx(() {
++            if (!VrSettings.enableDynWatchLater.value) {
++              return const SizedBox.shrink();
++            }
++            final saved = VrWatchLater.isSaved(bvid);
++            return IconButton(
++              tooltip: saved ? '取消稍后再看' : '稍后再看',
++              style: btnStyle,
++              onPressed: () => VrWatchLater.toggle(bvid: bvid),
++              icon: Icon(
++                saved
++                    ? Icons.watch_later
++                    : Icons.watch_later_outlined,
++                size: 20,
++                color: saved ? primary : outline,
++                semanticLabel: saved ? '取消稍后再看' : '稍后再看',
 +              ),
-+            ),
++            );
++          }),
        ],
      );
    }
@@ -491,6 +631,26 @@ index c85faa0..c18f771 100644
              ),
            );
      final moduleTagText = !isDetail ? item.modules.moduleTag?.text : null;
+diff --git a/lib/pages/later/widgets/video_card_h_later.dart b/lib/pages/later/widgets/video_card_h_later.dart
+index 65d57de..eac5e90 100644
+--- a/lib/pages/later/widgets/video_card_h_later.dart
++++ b/lib/pages/later/widgets/video_card_h_later.dart
+@@ -165,11 +165,13 @@ class VideoCardHLater extends StatelessWidget {
+                   ],
+           ),
+           Positioned(
+-            right: 0,
+-            bottom: -8,
++            right: 2,
++            bottom: 0,
+             child: iconButton(
+               tooltip: '移除',
+               onPressed: () => ctr.toViewDel(context, index, videoItem.aid!),
++              size: 48,
++              iconSize: 24,
+               icon: const Icon(Icons.clear),
+               iconColor: theme.colorScheme.outline,
+             ),
 diff --git a/lib/pages/live_room/view.dart b/lib/pages/live_room/view.dart
 index c599bde..4d39c5b 100644
 --- a/lib/pages/live_room/view.dart
@@ -529,10 +689,10 @@ index 6912ced..a891b26 100644
          onPressed: () {
 diff --git a/lib/pages/setting/pages/vr_setting.dart b/lib/pages/setting/pages/vr_setting.dart
 new file mode 100644
-index 0000000..d093f98
+index 0000000..0989339
 --- /dev/null
 +++ b/lib/pages/setting/pages/vr_setting.dart
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,224 @@
 +import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
 +import 'package:PiliPlus/utils/vr_settings.dart';
 +import 'package:get/get.dart';
@@ -545,20 +705,18 @@ index 0000000..d093f98
 +
 +  @override
 +  Widget build(BuildContext context) {
-+    final body = ListView(
-+      padding: const EdgeInsets.symmetric(vertical: 8),
-+      children: [
-+        const _SectionTitle('导航与滚动'),
-+        Obx(
-+          () => SwitchListTile(
++    final body = Obx(
++      () => ListView(
++        padding: const EdgeInsets.symmetric(vertical: 8),
++        children: [
++          const _SectionTitle('导航与滚动'),
++          SwitchListTile(
 +            title: const Text('全局透明边缘滚动条'),
-+            subtitle: const Text('右侧悬浮透明热区，不占页面宽度，上下拖动平滑滚动'),
++            subtitle: const Text('右侧悬浮透明摇杆手柄，不占页面宽度，上下拖动平滑滚动'),
 +            value: VrSettings.enableEdgeScroller.value,
 +            onChanged: VrSettings.setEnableEdgeScroller,
 +          ),
-+        ),
-+        Obx(
-+          () => _SliderTile(
++          _SliderTile(
 +            title: '滚动速度',
 +            valueLabel: '${VrSettings.scrollSpeed.value.round()} px/s',
 +            value: VrSettings.scrollSpeed.value.clamp(300.0, 2400.0),
@@ -567,17 +725,13 @@ index 0000000..d093f98
 +            divisions: 21,
 +            onChanged: VrSettings.setScrollSpeed,
 +          ),
-+        ),
-+        Obx(
-+          () => SwitchListTile(
++          SwitchListTile(
 +            title: const Text('全局底部返回胶囊'),
 +            subtitle: const Text('二级页面底部居中显示「← 返回」，根标签页与全屏自动隐藏'),
 +            value: VrSettings.enableBackPill.value,
 +            onChanged: VrSettings.setEnableBackPill,
 +          ),
-+        ),
-+        Obx(
-+          () => _SliderTile(
++          _SliderTile(
 +            title: '返回胶囊缩放',
 +            valueLabel: '${VrSettings.backButtonScale.value.toStringAsFixed(1)}x',
 +            value: VrSettings.backButtonScale.value.clamp(0.8, 1.8),
@@ -586,19 +740,15 @@ index 0000000..d093f98
 +            divisions: 10,
 +            onChanged: VrSettings.setBackButtonScale,
 +          ),
-+        ),
-+        const Divider(height: 20),
-+        const _SectionTitle('悬停凝视与热区'),
-+        Obx(
-+          () => SwitchListTile(
-+            title: const Text('全局悬停凝视高亮框'),
-+            subtitle: const Text('跟随原生主题色与深浅模式（重启应用或切换主题后刷新主题色）'),
++          const Divider(height: 20),
++          const _SectionTitle('悬停凝视与热区'),
++          SwitchListTile(
++            title: const Text('全局悬停凝视高亮与光环'),
++            subtitle: const Text('实时显示眼动/指针悬停位置光环并增强按钮悬停高亮'),
 +            value: VrSettings.enableHoverHighlight.value,
 +            onChanged: VrSettings.setEnableHoverHighlight,
 +          ),
-+        ),
-+        Obx(
-+          () => _SliderTile(
++          _SliderTile(
 +            title: '按钮最小热区下限',
 +            valueLabel: '${VrSettings.minTapTargetSize.value.round()} dp',
 +            value: VrSettings.minTapTargetSize.value.clamp(44.0, 64.0),
@@ -607,11 +757,9 @@ index 0000000..d093f98
 +            divisions: 5,
 +            onChanged: VrSettings.setMinTapTargetSize,
 +          ),
-+        ),
-+        const Divider(height: 20),
-+        const _SectionTitle('播放器与弹窗'),
-+        Obx(
-+          () => _SliderTile(
++          const Divider(height: 20),
++          const _SectionTitle('播放器与弹窗'),
++          _SliderTile(
 +            title: '视频进度条高度',
 +            valueLabel: '${VrSettings.progressBarHeight.value.round()} px',
 +            value: VrSettings.progressBarHeight.value.clamp(4.0, 28.0),
@@ -620,9 +768,7 @@ index 0000000..d093f98
 +            divisions: 24,
 +            onChanged: VrSettings.setProgressBarHeight,
 +          ),
-+        ),
-+        Obx(
-+          () => _SliderTile(
++          _SliderTile(
 +            title: '进度条滑块半径',
 +            valueLabel: '${VrSettings.progressThumbRadius.value.round()} px',
 +            value: VrSettings.progressThumbRadius.value.clamp(7.0, 30.0),
@@ -631,9 +777,7 @@ index 0000000..d093f98
 +            divisions: 23,
 +            onChanged: VrSettings.setProgressThumbRadius,
 +          ),
-+        ),
-+        Obx(
-+          () => _SliderTile(
++          _SliderTile(
 +            title: '拖动预览图缩放',
 +            valueLabel: '${VrSettings.seekPreviewScale.value.toStringAsFixed(1)}x',
 +            value: VrSettings.seekPreviewScale.value.clamp(1.0, 2.5),
@@ -642,9 +786,7 @@ index 0000000..d093f98
 +            divisions: 15,
 +            onChanged: VrSettings.setSeekPreviewScale,
 +          ),
-+        ),
-+        Obx(
-+          () => _SliderTile(
++          _SliderTile(
 +            title: '画质列表行高',
 +            valueLabel: '${VrSettings.qualityListTileHeight.value.round()} dp',
 +            value: VrSettings.qualityListTileHeight.value.clamp(40.0, 64.0),
@@ -653,9 +795,7 @@ index 0000000..d093f98
 +            divisions: 6,
 +            onChanged: VrSettings.setQualityListTileHeight,
 +          ),
-+        ),
-+        Obx(
-+          () => _SliderTile(
++          _SliderTile(
 +            title: '直播间 SC 关闭按钮尺寸',
 +            valueLabel: '${VrSettings.liveScCloseSize.value.round()} dp',
 +            value: VrSettings.liveScCloseSize.value.clamp(24.0, 56.0),
@@ -664,11 +804,9 @@ index 0000000..d093f98
 +            divisions: 8,
 +            onChanged: VrSettings.setLiveScCloseSize,
 +          ),
-+        ),
-+        const Divider(height: 20),
-+        const _SectionTitle('卡片与快捷操作'),
-+        Obx(
-+          () => _SliderTile(
++          const Divider(height: 20),
++          const _SectionTitle('卡片与快捷操作'),
++          _SliderTile(
 +            title: '卡片「⋮」按钮缩放',
 +            valueLabel: '${VrSettings.menuButtonScale.value.toStringAsFixed(1)}x',
 +            value: VrSettings.menuButtonScale.value.clamp(0.8, 1.5),
@@ -677,34 +815,30 @@ index 0000000..d093f98
 +            divisions: 7,
 +            onChanged: VrSettings.setMenuButtonScale,
 +          ),
-+        ),
-+        Obx(
-+          () => SwitchListTile(
++          SwitchListTile(
 +            title: const Text('首页卡片封面右上角「稍后再看」'),
-+            subtitle: const Text('在封面右上角显示半透明时钟按钮，一键加入稍后再看'),
++            subtitle: const Text('点一下加入，再点一下取消移除'),
 +            value: VrSettings.enableCardWatchLater.value,
 +            onChanged: VrSettings.setEnableCardWatchLater,
 +          ),
-+        ),
-+        Obx(
-+          () => SwitchListTile(
-+            title: const Text('动态底栏「稍后再看」按钮'),
-+            subtitle: const Text('在视频动态底栏点赞旁追加第 4 个同样式操作按钮'),
++          SwitchListTile(
++            title: const Text('动态底栏「稍后再看」图标按钮'),
++            subtitle: const Text('在视频动态底栏点赞旁追加纯图标按钮，支持点击切换'),
 +            value: VrSettings.enableDynWatchLater.value,
 +            onChanged: VrSettings.setEnableDynWatchLater,
 +          ),
-+        ),
-+        const SizedBox(height: 16),
-+        Padding(
-+          padding: const EdgeInsets.symmetric(horizontal: 16),
-+          child: OutlinedButton.icon(
-+            onPressed: VrSettings.resetAll,
-+            icon: const Icon(Icons.restore_rounded),
-+            label: const Text('恢复 VR 默认设置'),
++          const SizedBox(height: 16),
++          Padding(
++            padding: const EdgeInsets.symmetric(horizontal: 16),
++            child: OutlinedButton.icon(
++              onPressed: VrSettings.resetAll,
++              icon: const Icon(Icons.restore_rounded),
++              label: const Text('恢复 VR 默认设置'),
++            ),
 +          ),
-+        ),
-+        const SizedBox(height: 24),
-+      ],
++          const SizedBox(height: 24),
++        ],
++      ),
 +    );
 +
 +    if (!showAppBar) return body;
@@ -920,7 +1054,7 @@ index 2c1c1b0..4f3ba5b 100644
                          minHeight: isDesktop
                              ? desktopProgressInteractiveHeight
 diff --git a/lib/utils/theme_utils.dart b/lib/utils/theme_utils.dart
-index eb66a3b..2e5a9c3 100644
+index eb66a3b..0e3620c 100644
 --- a/lib/utils/theme_utils.dart
 +++ b/lib/utils/theme_utils.dart
 @@ -1,6 +1,7 @@
@@ -931,23 +1065,36 @@ index eb66a3b..2e5a9c3 100644
  import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoThemeData;
  import 'package:flutter/foundation.dart' show PlatformDispatcher;
  import 'package:material_ui/material_ui.dart';
-@@ -61,6 +62,15 @@ abstract final class ThemeUtils {
+@@ -33,6 +34,12 @@ abstract final class ThemeUtils {
+   }) {
+     final fontWeight = Pref.appFontWeight;
+     final fontFamily = Pref.appFont;
++    final hoverEnabled = VrSettings.enableHoverHighlight.value;
++    final minTapSize = VrSettings.minTapTargetSize.value;
++    bool isHoverOrFocus(Set<WidgetState> states) =>
++        hoverEnabled &&
++        (states.contains(WidgetState.hovered) ||
++            states.contains(WidgetState.focused));
+ 
+     TextTheme? textTheme;
+     if (fontWeight != .normal) {
+@@ -61,6 +68,15 @@ abstract final class ThemeUtils {
        colorScheme: colorScheme,
        fontFamily: fontFamily,
        textTheme: textTheme,
-+      hoverColor: VrSettings.enableHoverHighlight.value
++      hoverColor: hoverEnabled
 +          ? colorScheme.primary.withValues(alpha: isDark ? 0.16 : 0.11)
 +          : null,
-+      focusColor: VrSettings.enableHoverHighlight.value
++      focusColor: hoverEnabled
 +          ? colorScheme.primary.withValues(alpha: isDark ? 0.22 : 0.16)
 +          : null,
-+      highlightColor: VrSettings.enableHoverHighlight.value
++      highlightColor: hoverEnabled
 +          ? colorScheme.primary.withValues(alpha: isDark ? 0.14 : 0.09)
 +          : null,
        appBarTheme: AppBarTheme(
          elevation: 0,
          titleSpacing: 0,
-@@ -112,6 +122,32 @@ abstract final class ThemeUtils {
+@@ -112,6 +128,31 @@ abstract final class ThemeUtils {
            borderRadius: BorderRadius.all(Radius.circular(12)),
          ),
          controlAffinity: .leading,
@@ -956,23 +1103,22 @@ index eb66a3b..2e5a9c3 100644
 +      iconButtonTheme: IconButtonThemeData(
 +        style: ButtonStyle(
 +          tapTargetSize: MaterialTapTargetSize.padded,
-+          minimumSize: WidgetStatePropertyAll(
-+            Size(
-+              VrSettings.minTapTargetSize.value,
-+              VrSettings.minTapTargetSize.value,
-+            ),
++          minimumSize: WidgetStatePropertyAll(Size.square(minTapSize)),
++          overlayColor: WidgetStateProperty.resolveWith(
++            (states) => isHoverOrFocus(states)
++                ? colorScheme.primary.withValues(alpha: isDark ? 0.18 : 0.12)
++                : null,
 +          ),
-+          side: WidgetStateProperty.resolveWith((states) {
-+            if (VrSettings.enableHoverHighlight.value &&
-+                (states.contains(WidgetState.hovered) ||
-+                    states.contains(WidgetState.focused))) {
-+              return BorderSide(
-+                color: colorScheme.primary.withValues(alpha: isDark ? 0.85 : 0.72),
-+                width: 1.5,
-+              );
-+            }
-+            return null;
-+          }),
++          side: WidgetStateProperty.resolveWith(
++            (states) => isHoverOrFocus(states)
++                ? BorderSide(
++                    color: colorScheme.primary.withValues(
++                      alpha: isDark ? 0.85 : 0.72,
++                    ),
++                    width: 1.5,
++                  )
++                : null,
++          ),
 +          shape: const WidgetStatePropertyAll(
 +            RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(999))),
 +          ),
@@ -980,7 +1126,7 @@ index eb66a3b..2e5a9c3 100644
        ),
        cardTheme: CardThemeData(
          elevation: 1,
-@@ -162,7 +198,7 @@ abstract final class ThemeUtils {
+@@ -162,7 +203,7 @@ abstract final class ThemeUtils {
        ),
        switchTheme: const SwitchThemeData(
          padding: .zero,
@@ -991,12 +1137,44 @@ index eb66a3b..2e5a9c3 100644
              WidgetState.selected: Icon(Icons.done),
 diff --git a/lib/utils/vr_settings.dart b/lib/utils/vr_settings.dart
 new file mode 100644
-index 0000000..bc3a880
+index 0000000..4883ae5
 --- /dev/null
 +++ b/lib/utils/vr_settings.dart
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,201 @@
++import 'package:PiliPlus/http/user.dart';
++import 'package:PiliPlus/utils/id_utils.dart';
 +import 'package:PiliPlus/utils/storage.dart';
 +import 'package:get/get.dart';
++
++/// 稍后再看状态切换（再点一次自动取消，解决只能重复添加的问题）。
++class VrWatchLater {
++  VrWatchLater._();
++
++  static final RxSet<String> savedKeys = <String>{}.obs;
++  static final Set<String> _pending = <String>{};
++
++  static bool isSaved(String? bvid) => bvid != null && savedKeys.contains(bvid);
++
++  static Future<void> toggle({String? bvid, Object? aid}) async {
++    final key = bvid ?? aid?.toString() ?? '';
++    if (key.isEmpty || _pending.contains(key)) return;
++    _pending.add(key);
++    try {
++      final removing = savedKeys.contains(key);
++      final res = removing
++          ? await UserHttp.toViewDel(aids: aid ?? IdUtils.bv2av(bvid!))
++          : await UserHttp.toViewLater(bvid: bvid, aid: aid);
++      if (!res.isSuccess) return;
++      if (removing) {
++        savedKeys.remove(key);
++      } else {
++        savedKeys.add(key);
++      }
++    } finally {
++      _pending.remove(key);
++    }
++  }
++}
 +
 +/// VR / 眼动交互参数（独立存放于 GStorage.setting 字符串键，零侵入上游 StorageKey/Pref）。
 +class VrSettings {
@@ -1100,75 +1278,52 @@ index 0000000..bc3a880
 +    return fallback;
 +  }
 +
-+  static Future<void> setEnableEdgeScroller(bool value) async {
-+    enableEdgeScroller.value = value;
-+    await GStorage.setting.put(_kEnableEdgeScroller, value);
++  static Future<void> _put<T>(String key, Rx<T> field, T value) async {
++    field.value = value;
++    await GStorage.setting.put(key, value);
 +  }
 +
-+  static Future<void> setScrollSpeed(double value) async {
-+    scrollSpeed.value = value;
-+    await GStorage.setting.put(_kScrollSpeed, value);
-+  }
++  static Future<void> setEnableEdgeScroller(bool value) =>
++      _put(_kEnableEdgeScroller, enableEdgeScroller, value);
 +
-+  static Future<void> setEnableBackPill(bool value) async {
-+    enableBackPill.value = value;
-+    await GStorage.setting.put(_kEnableBackPill, value);
-+  }
++  static Future<void> setScrollSpeed(double value) =>
++      _put(_kScrollSpeed, scrollSpeed, value);
 +
-+  static Future<void> setBackButtonScale(double value) async {
-+    backButtonScale.value = value;
-+    await GStorage.setting.put(_kBackButtonScale, value);
-+  }
++  static Future<void> setEnableBackPill(bool value) =>
++      _put(_kEnableBackPill, enableBackPill, value);
 +
-+  static Future<void> setProgressBarHeight(double value) async {
-+    progressBarHeight.value = value;
-+    await GStorage.setting.put(_kProgressBarHeight, value);
-+  }
++  static Future<void> setBackButtonScale(double value) =>
++      _put(_kBackButtonScale, backButtonScale, value);
 +
-+  static Future<void> setProgressThumbRadius(double value) async {
-+    progressThumbRadius.value = value;
-+    await GStorage.setting.put(_kProgressThumbRadius, value);
-+  }
++  static Future<void> setProgressBarHeight(double value) =>
++      _put(_kProgressBarHeight, progressBarHeight, value);
 +
-+  static Future<void> setSeekPreviewScale(double value) async {
-+    seekPreviewScale.value = value;
-+    await GStorage.setting.put(_kSeekPreviewScale, value);
-+  }
++  static Future<void> setProgressThumbRadius(double value) =>
++      _put(_kProgressThumbRadius, progressThumbRadius, value);
 +
-+  static Future<void> setMenuButtonScale(double value) async {
-+    menuButtonScale.value = value;
-+    await GStorage.setting.put(_kMenuButtonScale, value);
-+  }
++  static Future<void> setSeekPreviewScale(double value) =>
++      _put(_kSeekPreviewScale, seekPreviewScale, value);
 +
-+  static Future<void> setEnableHoverHighlight(bool value) async {
-+    enableHoverHighlight.value = value;
-+    await GStorage.setting.put(_kEnableHoverHighlight, value);
-+  }
++  static Future<void> setMenuButtonScale(double value) =>
++      _put(_kMenuButtonScale, menuButtonScale, value);
 +
-+  static Future<void> setMinTapTargetSize(double value) async {
-+    minTapTargetSize.value = value;
-+    await GStorage.setting.put(_kMinTapTargetSize, value);
-+  }
++  static Future<void> setEnableHoverHighlight(bool value) =>
++      _put(_kEnableHoverHighlight, enableHoverHighlight, value);
 +
-+  static Future<void> setQualityListTileHeight(double value) async {
-+    qualityListTileHeight.value = value;
-+    await GStorage.setting.put(_kQualityListTileHeight, value);
-+  }
++  static Future<void> setMinTapTargetSize(double value) =>
++      _put(_kMinTapTargetSize, minTapTargetSize, value);
 +
-+  static Future<void> setEnableCardWatchLater(bool value) async {
-+    enableCardWatchLater.value = value;
-+    await GStorage.setting.put(_kEnableCardWatchLater, value);
-+  }
++  static Future<void> setQualityListTileHeight(double value) =>
++      _put(_kQualityListTileHeight, qualityListTileHeight, value);
 +
-+  static Future<void> setEnableDynWatchLater(bool value) async {
-+    enableDynWatchLater.value = value;
-+    await GStorage.setting.put(_kEnableDynWatchLater, value);
-+  }
++  static Future<void> setEnableCardWatchLater(bool value) =>
++      _put(_kEnableCardWatchLater, enableCardWatchLater, value);
 +
-+  static Future<void> setLiveScCloseSize(double value) async {
-+    liveScCloseSize.value = value;
-+    await GStorage.setting.put(_kLiveScCloseSize, value);
-+  }
++  static Future<void> setEnableDynWatchLater(bool value) =>
++      _put(_kEnableDynWatchLater, enableDynWatchLater, value);
++
++  static Future<void> setLiveScCloseSize(double value) =>
++      _put(_kLiveScCloseSize, liveScCloseSize, value);
 +
 +  static Future<void> resetAll() async {
 +    await setEnableEdgeScroller(defaultEnableEdgeScroller);
