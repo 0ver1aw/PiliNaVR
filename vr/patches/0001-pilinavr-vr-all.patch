@@ -2,46 +2,143 @@ diff --git a/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt b/
 index f507700..6c86deb 100644
 --- a/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt
 +++ b/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt
-@@ -3,6 +3,7 @@ package com.example.pilinara
+@@ -3,6 +3,11 @@ package com.example.pilinara
  import android.content.res.Configuration
  import android.os.Build
  import android.os.Bundle
 +import android.view.MotionEvent
++import android.view.View
++import android.view.ViewGroup
++import android.view.Window
++import android.view.accessibility.AccessibilityEvent
  import android.view.WindowManager.LayoutParams
  import com.ryanheise.audioservice.AudioServiceActivity
  import io.flutter.embedding.engine.FlutterEngine
-@@ -10,11 +11,13 @@ import io.flutter.plugin.common.MethodChannel
+@@ -10,11 +15,15 @@ import io.flutter.plugin.common.MethodChannel
  
  class MainActivity : AudioServiceActivity() {
      private lateinit var methodChannel: MethodChannel
 +    private var gazeChannel: MethodChannel? = null
++    private var gazeEventCount = 0
  
      override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
          super.configureFlutterEngine(flutterEngine)
  
          methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "PiliNara")
 +        gazeChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pilinavr/gaze")
++        installGazeProbes()
          methodChannel.setMethodCallHandler { call, result ->
              when (call.method) {
                  else -> result.notImplemented()
-@@ -22,6 +25,22 @@ class MainActivity : AudioServiceActivity() {
+@@ -22,6 +31,96 @@ class MainActivity : AudioServiceActivity() {
          }
      }
  
-+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
-+        when (ev.actionMasked) {
-+            MotionEvent.ACTION_HOVER_ENTER,
-+            MotionEvent.ACTION_HOVER_MOVE -> {
-+                gazeChannel?.invokeMethod(
-+                    "hover",
-+                    mapOf("x" to ev.x.toDouble(), "y" to ev.y.toDouble())
-+                )
-+            }
-+            MotionEvent.ACTION_HOVER_EXIT -> {
-+                gazeChannel?.invokeMethod("exit", null)
++    private fun forwardGazeEvent(tag: String, ev: MotionEvent) {
++        gazeEventCount += 1
++        val act = ev.actionMasked
++        val tool = if (ev.pointerCount > 0) ev.getToolType(0) else -1
++        val payload = mapOf(
++            "tag" to tag,
++            "act" to act,
++            "src" to ev.source,
++            "tool" to tool,
++            "cnt" to gazeEventCount,
++            "x" to ev.x.toDouble(),
++            "y" to ev.y.toDouble(),
++        )
++        if (act == MotionEvent.ACTION_HOVER_EXIT) {
++            gazeChannel?.invokeMethod("exit", payload)
++        } else {
++            gazeChannel?.invokeMethod("hover", payload)
++        }
++    }
++
++    private fun attachViewProbes(view: View) {
++        view.setOnHoverListener { _, ev ->
++            forwardGazeEvent("fv_h", ev)
++            false
++        }
++        view.setOnGenericMotionListener { _, ev ->
++            forwardGazeEvent("fv_g", ev)
++            false
++        }
++        if (view is ViewGroup) {
++            for (i in 0 until view.childCount) {
++                attachViewProbes(view.getChildAt(i))
 +            }
 +        }
++    }
++
++    private fun installGazeProbes() {
++        val decor = window.decorView
++        decor.setOnHoverListener { _, ev ->
++            forwardGazeEvent("decor_h", ev)
++            false
++        }
++        decor.setOnGenericMotionListener { _, ev ->
++            forwardGazeEvent("decor_g", ev)
++            false
++        }
++        decor.accessibilityDelegate = object : View.AccessibilityDelegate() {
++            override fun onRequestSendAccessibilityEvent(
++                host: ViewGroup,
++                child: View,
++                event: AccessibilityEvent
++            ): Boolean {
++                if (event.eventType == AccessibilityEvent.TYPE_VIEW_HOVER_ENTER ||
++                    event.eventType == AccessibilityEvent.TYPE_VIEW_HOVER_EXIT ||
++                    event.eventType == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED
++                ) {
++                    gazeEventCount += 1
++                    gazeChannel?.invokeMethod(
++                        "a11y",
++                        mapOf("tag" to "a11y", "act" to event.eventType, "cnt" to gazeEventCount)
++                    )
++                }
++                return super.onRequestSendAccessibilityEvent(host, child, event)
++            }
++        }
++        val origCallback = window.callback
++        if (origCallback != null) {
++            window.callback = object : Window.Callback by origCallback {
++                override fun dispatchGenericMotionEvent(ev: MotionEvent?): Boolean {
++                    if (ev != null) forwardGazeEvent("win_g", ev)
++                    return origCallback.dispatchGenericMotionEvent(ev)
++                }
++                override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
++                    if (ev != null && (ev.actionMasked == MotionEvent.ACTION_HOVER_ENTER ||
++                        ev.actionMasked == MotionEvent.ACTION_HOVER_MOVE ||
++                        ev.actionMasked == MotionEvent.ACTION_HOVER_EXIT ||
++                        (ev.pointerCount > 0 && ev.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE))
++                    ) {
++                        forwardGazeEvent("win_t", ev)
++                    }
++                    return origCallback.dispatchTouchEvent(ev)
++                }
++            }
++        }
++        decor.post {
++            findViewById<View>(android.R.id.content)?.let { attachViewProbes(it) }
++        }
++    }
++
++    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
++        forwardGazeEvent("gen", ev)
 +        return super.dispatchGenericMotionEvent(ev)
++    }
++
++    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
++        val act = ev.actionMasked
++        val tool = if (ev.pointerCount > 0) ev.getToolType(0) else -1
++        if (act == MotionEvent.ACTION_HOVER_ENTER ||
++            act == MotionEvent.ACTION_HOVER_MOVE ||
++            act == MotionEvent.ACTION_HOVER_EXIT ||
++            tool == MotionEvent.TOOL_TYPE_MOUSE
++        ) {
++            forwardGazeEvent("touch", ev)
++        }
++        return super.dispatchTouchEvent(ev)
 +    }
 +
      override fun onConfigurationChanged(newConfig: Configuration) {
@@ -195,7 +292,7 @@ new file mode 100644
 index 0000000..99edcd3
 --- /dev/null
 +++ b/lib/common/widgets/vr_global_overlay.dart
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,285 @@
 +import 'package:PiliPlus/utils/vr_settings.dart';
 +import 'package:flutter/gestures.dart';
 +import 'package:flutter/services.dart';
@@ -244,6 +341,8 @@ index 0000000..99edcd3
 +class _VrGlobalOverlayState extends State<VrGlobalOverlay> {
 +  static const MethodChannel _gazeChannel = MethodChannel('pilinavr/gaze');
 +  Offset? _hoverPos;
++  String _gazeDiag = 'gaze: none yet';
++  final Map<String, int> _hits = {};
 +
 +  @override
 +  void initState() {
@@ -251,28 +350,64 @@ index 0000000..99edcd3
 +    _gazeChannel.setMethodCallHandler(_handleGazeCall);
 +  }
 +
-+  Future<void> _handleGazeCall(MethodCall call) async {
-+    if (!mounted || !VrSettings.enableHoverHighlight.value) return;
-+    switch (call.method) {
-+      case 'exit':
-+        _clearHover();
-+      case 'hover':
-+        final map = call.arguments as Map?;
-+        final x = (map?['x'] as num?)?.toDouble();
-+        final y = (map?['y'] as num?)?.toDouble();
-+        if (x != null && y != null) {
-+          final dpr = MediaQuery.devicePixelRatioOf(context);
-+          _setHover(Offset(x / dpr, y / dpr));
-+        }
-+    }
++  void _recordHit(String tag, String detail) {
++    _hits[tag] = (_hits[tag] ?? 0) + 1;
++    final summary = _hits.entries.map((e) => '${e.key}:${e.value}').join(' ');
++    _gazeDiag = '$summary | $detail';
 +  }
 +
-+  void _onFlutterHover(PointerHoverEvent event) => _setHover(event.position);
++  Future<void> _handleGazeCall(MethodCall call) async {
++    if (!mounted) return;
++    try {
++      final map = call.arguments as Map?;
++      final tag = '${map?['tag'] ?? '?'}';
++      final act = (map?['act'] as num?)?.toInt();
++      final src = map?['src'] ?? '?';
++      final tool = map?['tool'] ?? '?';
++      final x = (map?['x'] as num?)?.toDouble();
++      final y = (map?['y'] as num?)?.toDouble();
++      final detail = 'act=$act src=$src tool=$tool';
++      if (call.method == 'a11y') {
++        setState(() => _recordHit(tag, 'a11y=$act'));
++        return;
++      }
++      if (call.method == 'exit') {
++        setState(() {
++          _recordHit(tag, detail);
++          _hoverPos = null;
++        });
++        return;
++      }
++      if (call.method == 'hover' && x != null && y != null) {
++        final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ??
++            WidgetsBinding.instance.platformDispatcher.views.first.devicePixelRatio;
++        setState(() {
++          _recordHit(tag, detail);
++          if (VrSettings.enableHoverHighlight.value &&
++              (act == 9 || act == 7 || act == 2)) {
++            _hoverPos = Offset(x / dpr, y / dpr);
++          }
++        });
++      }
++    } catch (_) {}
++  }
 +
-+  void _setHover(Offset position) {
-+    if (VrSettings.enableHoverHighlight.value) {
-+      setState(() => _hoverPos = position);
-+    }
++  void _onFlutterHover(PointerHoverEvent event) {
++    setState(() {
++      _recordHit('fl_h', 'kind=${event.kind.name}');
++      if (VrSettings.enableHoverHighlight.value) {
++        _hoverPos = event.position;
++      }
++    });
++  }
++
++  void _onMouseRegionHover(PointerHoverEvent event) {
++    setState(() {
++      _recordHit('mr_h', 'kind=${event.kind.name}');
++      if (VrSettings.enableHoverHighlight.value) {
++        _hoverPos = event.position;
++      }
++    });
 +  }
 +
 +  void _clearHover() {
@@ -282,43 +417,77 @@ index 0000000..99edcd3
 +  @override
 +  Widget build(BuildContext context) {
 +    final colorScheme = Theme.of(context).colorScheme;
-+    return Listener(
-+      behavior: HitTestBehavior.translucent,
-+      onPointerHover: _onFlutterHover,
-+      onPointerDown: (_) => _clearHover(),
-+      child: Stack(
-+        children: [
-+          widget.child,
-+          if (_hoverPos != null && VrSettings.enableHoverHighlight.value)
-+            Positioned(
-+              left: _hoverPos!.dx - 24,
-+              top: _hoverPos!.dy - 24,
-+              child: IgnorePointer(
-+                child: Container(
-+                  width: 48,
-+                  height: 48,
-+                  decoration: BoxDecoration(
-+                    shape: BoxShape.circle,
-+                    color: colorScheme.primary.withValues(alpha: 0.14),
-+                    border: Border.all(
-+                      color: colorScheme.primary.withValues(alpha: 0.9),
-+                      width: 2.2,
-+                    ),
-+                    boxShadow: [
-+                      BoxShadow(
-+                        color: colorScheme.primary.withValues(alpha: 0.28),
-+                        blurRadius: 12,
-+                      ),
-+                    ],
-+                  ),
-+                ),
-+              ),
-+            ),
-+          const _VrBackPillOverlay(),
-+        ],
-+      ),
-+    );
-+  }
++    return MouseRegion(
++      opaque: false,
++      onHover: _onMouseRegionHover,
++      child: Listener(
++        behavior: HitTestBehavior.translucent,
++        onPointerHover: _onFlutterHover,
++        onPointerDown: (_) => _clearHover(),
++        child: Stack(
++          children: [
++            widget.child,
++            if (VrSettings.enableHoverHighlight.value)
++              Positioned(
++                top: 6,
++                left: 8,
++                right: 8,
++                child: IgnorePointer(
++                  child: Center(
++                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.62),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        _gazeDiag,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: Colors.white,
+                          decoration: TextDecoration.none,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (_hoverPos != null && VrSettings.enableHoverHighlight.value)
+              Positioned(
+                left: _hoverPos!.dx - 24,
+                top: _hoverPos!.dy - 24,
+                child: IgnorePointer(
+                  child: Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: colorScheme.primary.withValues(alpha: 0.14),
+                      border: Border.all(
+                        color: colorScheme.primary.withValues(alpha: 0.9),
+                        width: 2.2,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: colorScheme.primary.withValues(alpha: 0.28),
+                          blurRadius: 12,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            const _VrBackPillOverlay(),
+          ],
+        ),
+      ),
+    );
+  }
 +}
 +
 +class _VrBackPillOverlay extends StatelessWidget {
