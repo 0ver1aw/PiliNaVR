@@ -1,12 +1,42 @@
 {
-    // 使用 IntelliSense 了解相关属性。
-    // 悬停以查看现有属性的描述。
-    // 欲了解更多信息，请访问: https://go.microsoft.com/fwlink/?linkid=830387
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "PiliNara",
+            "name": "PiliNaVR: Windows Desktop (最快热重载预览)",
             "request": "launch",
+            "type": "dart",
+            "deviceId": "windows",
+            "flutterMode": "debug",
+            "toolArgs": [
+                "--host-vmservice-port=8181",
+                "--vmservice-out-file=.dev/vmservice.json"
+            ]
+        },
+        {
+            "name": "PiliNaVR: PICO Emulator 6.3",
+            "request": "launch",
+            "type": "dart",
+            "deviceId": "emulator-5554",
+            "flutterMode": "debug",
+            "toolArgs": [
+                "--host-vmservice-port=8181",
+                "--vmservice-out-file=.dev/vmservice.json"
+            ]
+        },
+        {
+            "name": "PiliNaVR: PICO Space Pro (WiFi ADB Debug 共存)",
+            "request": "launch",
+            "type": "dart",
+            "deviceId": "192.168.31.86:5555",
+            "flutterMode": "debug",
+            "toolArgs": [
+                "--host-vmservice-port=8181",
+                "--vmservice-out-file=.dev/vmservice.json"
+            ]
+        },
+        {
+            "name": "PiliNaVR: Attach to Running Harness (from .dev/vmservice.json)",
+            "request": "attach",
             "type": "dart"
         },
         {
