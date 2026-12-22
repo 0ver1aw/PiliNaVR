@@ -1,20 +1,23 @@
 diff --git a/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt b/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt
-index f507700..e0d7829 100644
+index f507700..a144052 100644
 --- a/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt
 +++ b/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt
-@@ -3,6 +3,11 @@ package com.example.pilinara
+@@ -3,18 +3,31 @@ package com.example.pilinara
  import android.content.res.Configuration
  import android.os.Build
  import android.os.Bundle
++import android.view.Gravity
 +import android.view.MotionEvent
 +import android.view.View
 +import android.view.ViewGroup
++import android.view.ViewTreeObserver
 +import android.view.Window
 +import android.view.accessibility.AccessibilityEvent
  import android.view.WindowManager.LayoutParams
++import android.widget.FrameLayout
  import com.ryanheise.audioservice.AudioServiceActivity
  import io.flutter.embedding.engine.FlutterEngine
-@@ -10,11 +15,16 @@ import io.flutter.plugin.common.MethodChannel
+ import io.flutter.plugin.common.MethodChannel
  
  class MainActivity : AudioServiceActivity() {
      private lateinit var methodChannel: MethodChannel
@@ -31,7 +34,7 @@ index f507700..e0d7829 100644
          methodChannel.setMethodCallHandler { call, result ->
              when (call.method) {
                  else -> result.notImplemented()
-@@ -22,6 +32,149 @@ class MainActivity : AudioServiceActivity() {
+@@ -22,6 +35,176 @@ class MainActivity : AudioServiceActivity() {
          }
      }
  
@@ -128,35 +131,62 @@ index f507700..e0d7829 100644
 +        val decor = window.decorView
 +        decor.post {
 +            val content = findViewById<ViewGroup>(android.R.id.content) ?: return@post
-+            // Must be the exact framework class name "android.widget.CheckBox":
-+            // SpaceViewImpl.initializeViewTree() looks up
-+            // FORCE_CLICKABLE_WIDGET_LIST by class name and, for matches, sets
-+            // RenderNode spatial flags clickable|hoverable plus FORCE_HOVER.
-+            // Without the hoverable bit the runtime's 2D view hit test never
-+            // returns this node as a hover target.
-+            val overlay = android.widget.CheckBox(this)
-+            overlay.buttonDrawable = null
-+            overlay.text = ""
-+            overlay.isFocusable = false
-+            // SpatialHoverUtils.updateSpatialHover() clears the hover state unless
-+            // View.includeForAccessibility() is true, so this must stay YES.
-+            overlay.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-+            overlay.setOnClickListener { }
-+            // Keep touch events falling through to the FlutterView underneath.
-+            overlay.isClickable = false
-+            overlay.isLongClickable = false
-+            overlay.setOnHoverListener { _, ev ->
-+                forwardGazeEvent("node_h", ev)
-+                false
++            val addGrid = {
++                val width = content.width
++                val height = content.height
++                if (width > 0 && height > 0) {
++                    // PICO's HWUI view-tree collector only marks a View RenderNode
++                    // as a spatial-hover target when its pixel area is below 614400
++                    // (0x96000); larger views lose the hoverable flag and are
++                    // skipped by the runtime 2D view hit test. A single full-window
++                    // overlay (2560x1600 = 4096000) can therefore never receive
++                    // gaze hover, so tile the window with small transparent
++                    // hover-target views (640x640 = 409600).
++                    val cellSize = 640
++                    var top = 0
++                    while (top < height) {
++                        val cellHeight = minOf(cellSize, height - top)
++                        var left = 0
++                        while (left < width) {
++                            val cellWidth = minOf(cellSize, width - left)
++                            val cell = View(this)
++                            // SpatialHoverUtils.updateSpatialHover() clears the
++                            // hover state unless View.includeForAccessibility()
++                            // is true.
++                            cell.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
++                            cell.setOnClickListener { }
++                            // Keep touches falling through to the FlutterView below.
++                            cell.isClickable = false
++                            cell.isLongClickable = false
++                            cell.setOnHoverListener { _, ev ->
++                                forwardGazeEvent("node_h", ev)
++                                false
++                            }
++                            cell.setBackgroundColor(0x01000000)
++                            val lp = FrameLayout.LayoutParams(cellWidth, cellHeight)
++                            lp.gravity = Gravity.TOP or Gravity.START
++                            lp.leftMargin = left
++                            lp.topMargin = top
++                            content.addView(cell, lp)
++                            left += cellWidth
++                        }
++                        top += cellHeight
++                    }
++                }
 +            }
-+            overlay.setBackgroundColor(0x01000000)
-+            content.addView(
-+                overlay,
-+                ViewGroup.LayoutParams(
-+                    ViewGroup.LayoutParams.MATCH_PARENT,
-+                    ViewGroup.LayoutParams.MATCH_PARENT
++            if (content.width > 0 && content.height > 0) {
++                addGrid()
++            } else {
++                content.viewTreeObserver.addOnGlobalLayoutListener(
++                    object : ViewTreeObserver.OnGlobalLayoutListener {
++                        override fun onGlobalLayout() {
++                            if (content.width <= 0 || content.height <= 0) return
++                            content.viewTreeObserver.removeOnGlobalLayoutListener(this)
++                            addGrid()
++                        }
++                    }
 +                )
-+            )
++            }
 +        }
 +    }
 +
