@@ -1,256 +1,259 @@
 diff --git a/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt b/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt
-index f507700..0c0f07e 100644
+index f507700..a2568d2 100644
 --- a/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt
 +++ b/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt
-@@ -3,18 +3,36 @@ package com.example.pilinara
+@@ -1,25 +1,233 @@
+ package com.example.pilinara
+ 
  import android.content.res.Configuration
++import android.graphics.Outline
++import android.graphics.drawable.GradientDrawable
  import android.os.Build
  import android.os.Bundle
++import android.os.Handler
++import android.os.Looper
 +import android.view.Gravity
-+import android.view.MotionEvent
 +import android.view.View
 +import android.view.ViewGroup
-+import android.view.Window
-+import android.view.accessibility.AccessibilityEvent
++import android.view.ViewOutlineProvider
  import android.view.WindowManager.LayoutParams
 +import android.widget.FrameLayout
  import com.ryanheise.audioservice.AudioServiceActivity
  import io.flutter.embedding.engine.FlutterEngine
  import io.flutter.plugin.common.MethodChannel
++import kotlin.math.roundToInt
  
  class MainActivity : AudioServiceActivity() {
      private lateinit var methodChannel: MethodChannel
-+    private var gazeChannel: MethodChannel? = null
-+    private var gazeEventCount = 0
-+    private val contentLoc = IntArray(2)
-+    private val sourceLoc = IntArray(2)
-+    private val hoverCells = mutableListOf<View>()
-+    private var lastGridW = 0
-+    private var lastGridH = 0
-+    private var gridLayoutListenerAdded = false
++    private var hoverChannel: MethodChannel? = null
++    private val hoverPool = mutableListOf<View>()
++    private val hoverStates = mutableListOf<HoverState>()
++
++    private data class HoverTarget(
++        val l: Int,
++        val t: Int,
++        val w: Int,
++        val h: Int,
++        val r: Int,
++    )
++
++    private class HoverState(
++        val background: GradientDrawable,
++        var l: Int = -1,
++        var t: Int = -1,
++        var w: Int = -1,
++        var h: Int = -1,
++        var r: Int = -1,
++        var visible: Boolean = false,
++    )
  
      override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
          super.configureFlutterEngine(flutterEngine)
  
++        hoverChannel?.setMethodCallHandler(null)
++        hoverChannel = null
++        clearHoverPool()
++
          methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "PiliNara")
-+        gazeChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pilinavr/gaze")
-+        installGazeProbes()
-+        installHoverNode()
          methodChannel.setMethodCallHandler { call, result ->
              when (call.method) {
                  else -> result.notImplemented()
-@@ -22,6 +40,211 @@ class MainActivity : AudioServiceActivity() {
+             }
          }
++
++        hoverChannel = MethodChannel(
++            flutterEngine.dartExecutor.binaryMessenger,
++            "pilinavr/hover"
++        ).also { channel ->
++            channel.setMethodCallHandler { call, result ->
++                when (call.method) {
++                    "syncTargets" -> {
++                        val args = call.arguments
++                        if (Looper.myLooper() == Looper.getMainLooper()) {
++                            applyHoverTargets(args)
++                        } else {
++                            Handler(Looper.getMainLooper()).post { applyHoverTargets(args) }
++                        }
++                        result.success(null)
++                    }
++                    else -> result.notImplemented()
++                }
++            }
++        }
++    }
++
++    private fun parseHoverTargets(rawArgs: Any?): List<HoverTarget> {
++        val items = rawArgs as? List<*> ?: return emptyList()
++        val targets = ArrayList<HoverTarget>(minOf(items.size, MAX_HOVER_TARGETS))
++        for (item in items) {
++            if (targets.size >= MAX_HOVER_TARGETS) break
++            val map = item as? Map<*, *> ?: continue
++            val l = (map["l"] as? Number)?.toDouble() ?: continue
++            val t = (map["t"] as? Number)?.toDouble() ?: continue
++            val w = (map["w"] as? Number)?.toDouble() ?: continue
++            val h = (map["h"] as? Number)?.toDouble() ?: continue
++            val r = (map["r"] as? Number)?.toDouble() ?: continue
++            if (!l.isFinite() || !t.isFinite() || !w.isFinite() || !h.isFinite() || !r.isFinite()) {
++                continue
++            }
++            if (l < -MAX_COORD || t < -MAX_COORD || l > MAX_COORD || t > MAX_COORD) continue
++            if (w > MAX_COORD || h > MAX_COORD) continue
++            val li = l.roundToInt()
++            val ti = t.roundToInt()
++            val wi = w.roundToInt()
++            val hi = h.roundToInt()
++            if (wi <= 0 || hi <= 0) continue
++            if (wi.toLong() * hi.toLong() >= MAX_HOVER_AREA) continue
++            val maxR = minOf(wi, hi) / 2
++            val ri = r.roundToInt().coerceIn(0, maxR)
++            targets.add(HoverTarget(li, ti, wi, hi, ri))
++        }
++        return targets
++    }
++
++    private fun applyHoverTargets(rawArgs: Any?) {
++        val content = findViewById<ViewGroup>(android.R.id.content)
++        if (content == null) {
++            clearHoverPool()
++            return
++        }
++        val targets = parseHoverTargets(rawArgs)
++        var orderDirty = false
++        val total = maxOf(hoverPool.size, targets.size)
++        for (i in 0 until total) {
++            if (i >= targets.size) {
++                if (i < hoverPool.size && hoverStates[i].visible) {
++                    hoverStates[i].visible = false
++                    hoverPool[i].visibility = View.GONE
++                }
++                continue
++            }
++            val target = targets[i]
++            if (i >= hoverPool.size) {
++                createHoverSlot(content)
++                orderDirty = true
++            }
++            val view = hoverPool[i]
++            val state = hoverStates[i]
++            val changed = !state.visible ||
++                state.l != target.l ||
++                state.t != target.t ||
++                state.w != target.w ||
++                state.h != target.h ||
++                state.r != target.r
++            if (!changed) continue
++
++            val geomChanged = !state.visible ||
++                state.l != target.l ||
++                state.t != target.t ||
++                state.w != target.w ||
++                state.h != target.h
++            val radiusChanged = state.r != target.r
++            val visibilityChanged = !state.visible
++            if (geomChanged || visibilityChanged) {
++                orderDirty = true
++            }
++
++            state.l = target.l
++            state.t = target.t
++            state.w = target.w
++            state.h = target.h
++            state.r = target.r
++            state.visible = true
++
++            if (geomChanged) {
++                val lp = (view.layoutParams as? FrameLayout.LayoutParams)
++                    ?: FrameLayout.LayoutParams(target.w, target.h)
++                lp.width = target.w
++                lp.height = target.h
++                lp.gravity = Gravity.TOP or Gravity.START
++                lp.leftMargin = target.l
++                lp.topMargin = target.t
++                view.layoutParams = lp
++            }
++            if (radiusChanged) {
++                state.background.cornerRadius = target.r.toFloat()
++            }
++            if (visibilityChanged) {
++                view.visibility = View.VISIBLE
++            }
++            if (geomChanged || radiusChanged) {
++                view.invalidateOutline()
++            }
++            if (!geomChanged && !radiusChanged) {
++                view.invalidate()
++            }
++        }
++        if (orderDirty) {
++            for (i in 0 until targets.size) {
++                hoverPool[i].bringToFront()
++            }
++        }
++    }
++
++    private fun createHoverSlot(content: ViewGroup) {
++        val background = GradientDrawable().apply {
++            shape = GradientDrawable.RECTANGLE
++            setColor(0x01000000)
++        }
++        val state = HoverState(background)
++        val view = View(this)
++        // SpatialHoverUtils.updateSpatialHover() clears the hover state
++        // unless View.includeForAccessibility() is true.
++        view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
++        view.setOnClickListener { }
++        // Keep touches falling through to the FlutterView below.
++        view.isClickable = false
++        view.isLongClickable = false
++        view.background = background
++        // PICO derives ViewRegionItem radii from the RenderNode outline.
++        view.outlineProvider = object : ViewOutlineProvider() {
++            override fun getOutline(view: View, outline: Outline) {
++                outline.setRoundRect(
++                    0,
++                    0,
++                    view.width,
++                    view.height,
++                    state.r.coerceAtLeast(0).toFloat()
++                )
++            }
++        }
++        view.clipToOutline = true
++        view.visibility = View.GONE
++        val lp = FrameLayout.LayoutParams(0, 0)
++        lp.gravity = Gravity.TOP or Gravity.START
++        content.addView(view, lp)
++        hoverPool.add(view)
++        hoverStates.add(state)
++    }
++
++    private fun clearHoverPool() {
++        for (view in hoverPool) {
++            (view.parent as? ViewGroup)?.removeView(view)
++        }
++        hoverPool.clear()
++        hoverStates.clear()
      }
  
-+    private fun forwardGazeEvent(
-+        tag: String,
-+        ev: MotionEvent,
-+        sourceView: View? = null,
-+        fallbackOffsetX: Float = 0f,
-+        fallbackOffsetY: Float = 0f,
-+    ) {
-+        gazeEventCount += 1
-+        val act = ev.actionMasked
-+        val tool = if (ev.pointerCount > 0) ev.getToolType(0) else -1
-+        val lx = ev.x
-+        val ly = ev.y
-+        var x = fallbackOffsetX + lx
-+        var y = fallbackOffsetY + ly
-+        val content = findViewById<View>(android.R.id.content)
-+        val src = sourceView ?: window.decorView
-+        if (content != null && content.width > 0 && content.height > 0 &&
-+            content.isLaidOut && src.isLaidOut
-+        ) {
-+            content.getLocationInWindow(contentLoc)
-+            src.getLocationInWindow(sourceLoc)
-+            x = (sourceLoc[0] - contentLoc[0]) + lx
-+            y = (sourceLoc[1] - contentLoc[1]) + ly
-+        }
-+        val payload = mapOf(
-+            "tag" to tag,
-+            "act" to act,
-+            "src" to ev.source,
-+            "tool" to tool,
-+            "cnt" to gazeEventCount,
-+            "x" to x.toDouble(),
-+            "y" to y.toDouble(),
-+        )
-+        if (act == MotionEvent.ACTION_HOVER_ENTER || act == MotionEvent.ACTION_HOVER_EXIT) {
-+            android.util.Log.d(
-+                "PiliNaVR",
-+                "gaze tag=$tag act=$act src=${ev.source} tool=$tool x=$x y=$y lx=$lx ly=$ly"
-+            )
-+        }
-+        if (act == MotionEvent.ACTION_HOVER_EXIT) {
-+            gazeChannel?.invokeMethod("exit", payload)
-+        } else {
-+            gazeChannel?.invokeMethod("hover", payload)
-+        }
-+    }
-+
-+    private fun attachViewProbes(view: View) {
-+        view.setOnHoverListener { v, ev ->
-+            forwardGazeEvent("fv_h", ev, v)
-+            false
-+        }
-+        view.setOnGenericMotionListener { v, ev ->
-+            forwardGazeEvent("fv_g", ev, v)
-+            false
-+        }
-+        if (view is ViewGroup) {
-+            for (i in 0 until view.childCount) {
-+                attachViewProbes(view.getChildAt(i))
-+            }
-+        }
-+    }
-+
-+    private fun installGazeProbes() {
-+        val decor = window.decorView
-+        decor.setOnHoverListener { v, ev ->
-+            forwardGazeEvent("decor_h", ev, v)
-+            false
-+        }
-+        decor.setOnGenericMotionListener { v, ev ->
-+            forwardGazeEvent("decor_g", ev, v)
-+            false
-+        }
-+        decor.accessibilityDelegate = object : View.AccessibilityDelegate() {
-+            override fun onRequestSendAccessibilityEvent(
-+                host: ViewGroup,
-+                child: View,
-+                event: AccessibilityEvent
-+            ): Boolean {
-+                if (event.eventType == AccessibilityEvent.TYPE_VIEW_HOVER_ENTER ||
-+                    event.eventType == AccessibilityEvent.TYPE_VIEW_HOVER_EXIT ||
-+                    event.eventType == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED
-+                ) {
-+                    gazeEventCount += 1
-+                    gazeChannel?.invokeMethod(
-+                        "a11y",
-+                        mapOf("tag" to "a11y", "act" to event.eventType, "cnt" to gazeEventCount)
-+                    )
-+                }
-+                return super.onRequestSendAccessibilityEvent(host, child, event)
-+            }
-+        }
-+        val origCallback = window.callback
-+        if (origCallback != null) {
-+            val decorView = window.decorView
-+            window.callback = object : Window.Callback by origCallback {
-+                override fun dispatchGenericMotionEvent(ev: MotionEvent?): Boolean {
-+                    if (ev != null) forwardGazeEvent("win_g", ev, decorView)
-+                    return origCallback.dispatchGenericMotionEvent(ev)
-+                }
-+                override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
-+                    if (ev != null && (ev.actionMasked == MotionEvent.ACTION_HOVER_ENTER ||
-+                        ev.actionMasked == MotionEvent.ACTION_HOVER_MOVE ||
-+                        ev.actionMasked == MotionEvent.ACTION_HOVER_EXIT ||
-+                        (ev.pointerCount > 0 && ev.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE))
-+                    ) {
-+                        forwardGazeEvent("win_t", ev, decorView)
-+                    }
-+                    return origCallback.dispatchTouchEvent(ev)
-+                }
-+            }
-+        }
-+        decor.post {
-+            findViewById<View>(android.R.id.content)?.let { attachViewProbes(it) }
-+        }
-+    }
-+
-+    private fun rebuildHoverGrid(content: ViewGroup, width: Int, height: Int) {
-+        if (width <= 0 || height <= 0) return
-+        if (width == lastGridW && height == lastGridH) return
-+        lastGridW = width
-+        lastGridH = height
-+        for (cell in hoverCells) {
-+            content.removeView(cell)
-+        }
-+        hoverCells.clear()
-+        // PICO's HWUI view-tree collector only marks a View RenderNode
-+        // as a spatial-hover target when its pixel area is below 614400
-+        // (0x96000); larger views lose the hoverable flag and are
-+        // skipped by the runtime 2D view hit test. A single full-window
-+        // overlay (2560x1600 = 4096000) can therefore never receive
-+        // gaze hover, so tile the window with small transparent
-+        // hover-target views (640x640 = 409600).
-+        val cellSize = 640
-+        var top = 0
-+        while (top < height) {
-+            val cellHeight = minOf(cellSize, height - top)
-+            var left = 0
-+            while (left < width) {
-+                val cellWidth = minOf(cellSize, width - left)
-+                val cell = View(this)
-+                // SpatialHoverUtils.updateSpatialHover() clears the
-+                // hover state unless View.includeForAccessibility()
-+                // is true.
-+                cell.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-+                cell.setOnClickListener { }
-+                // Keep touches falling through to the FlutterView below.
-+                cell.isClickable = false
-+                cell.isLongClickable = false
-+                cell.setOnHoverListener { v, ev ->
-+                    forwardGazeEvent(
-+                        "node_h",
-+                        ev,
-+                        v,
-+                        v.left.toFloat(),
-+                        v.top.toFloat(),
-+                    )
-+                    false
-+                }
-+                cell.setBackgroundColor(0x01000000)
-+                val lp = FrameLayout.LayoutParams(cellWidth, cellHeight)
-+                lp.gravity = Gravity.TOP or Gravity.START
-+                lp.leftMargin = left
-+                lp.topMargin = top
-+                content.addView(cell, lp)
-+                hoverCells.add(cell)
-+                left += cellWidth
-+            }
-+            top += cellHeight
-+        }
-+    }
-+
-+    private fun installHoverNode() {
-+        val decor = window.decorView
-+        decor.post {
-+            val content = findViewById<ViewGroup>(android.R.id.content) ?: return@post
-+            if (!gridLayoutListenerAdded) {
-+                gridLayoutListenerAdded = true
-+                content.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-+                    if (v.width > 0 && v.height > 0 && (v.width != lastGridW || v.height != lastGridH)) {
-+                        v.post { rebuildHoverGrid(v as ViewGroup, v.width, v.height) }
-+                    }
-+                }
-+            }
-+            rebuildHoverGrid(content, content.width, content.height)
-+        }
-+    }
-+
-+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
-+        forwardGazeEvent("gen", ev, window.decorView)
-+        return super.dispatchGenericMotionEvent(ev)
-+    }
-+
-+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-+        val act = ev.actionMasked
-+        val tool = if (ev.pointerCount > 0) ev.getToolType(0) else -1
-+        if (act == MotionEvent.ACTION_HOVER_ENTER ||
-+            act == MotionEvent.ACTION_HOVER_MOVE ||
-+            act == MotionEvent.ACTION_HOVER_EXIT ||
-+            tool == MotionEvent.TOOL_TYPE_MOUSE
-+        ) {
-+            forwardGazeEvent("touch", ev, window.decorView)
-+        }
-+        return super.dispatchTouchEvent(ev)
-+    }
-+
      override fun onConfigurationChanged(newConfig: Configuration) {
-         super.onConfigurationChanged(newConfig)
-         if (AndroidHelper.isFoldable) {
+@@ -50,4 +258,17 @@ class MainActivity : AudioServiceActivity() {
+         AndroidHelper.isPipMode = isInPictureInPictureMode
+         methodChannel.invokeMethod("onPipChanged", isInPictureInPictureMode)
+     }
++
++    override fun onDestroy() {
++        hoverChannel?.setMethodCallHandler(null)
++        hoverChannel = null
++        clearHoverPool()
++        super.onDestroy()
++    }
++
++    private companion object {
++        const val MAX_HOVER_TARGETS = 64
++        const val MAX_HOVER_AREA = 614400L
++        const val MAX_COORD = 100000.0
++    }
+ }
 diff --git a/lib/common/style.dart b/lib/common/style.dart
 index 5e9889f..d087581 100644
 --- a/lib/common/style.dart
@@ -264,6 +267,39 @@ index 5e9889f..d087581 100644
    );
    static const placeHolder = '\uFFFC';
  }
+diff --git a/lib/common/widgets/flutter/popup_menu.dart b/lib/common/widgets/flutter/popup_menu.dart
+index 868fe6c..d661939 100644
+--- a/lib/common/widgets/flutter/popup_menu.dart
++++ b/lib/common/widgets/flutter/popup_menu.dart
+@@ -105,6 +105,10 @@ List<PopupMenuEntry<T>> _wrapPopupMenuItems<T>(
+ }
+ 
+ class StaticPopupMenuButton<T> extends StatelessWidget {
++  /// Minimum interactive extent for text-only [child] buttons so compact
++  /// labels such as "1.0X"/"1080P" still expose a full rounded hover target.
++  static const double _minChildExtent = 32.0;
++
+   const StaticPopupMenuButton({
+     super.key,
+     required this.itemBuilder,
+@@ -204,6 +208,17 @@ class StaticPopupMenuButton<T> extends StatelessWidget {
+                 child: result,
+               );
+             }
++            result = ConstrainedBox(
++              constraints: const BoxConstraints(
++                minWidth: _minChildExtent,
++                minHeight: _minChildExtent,
++              ),
++              child: Center(
++                widthFactor: 1.0,
++                heightFactor: 1.0,
++                child: result,
++              ),
++            );
+             if (enabled) {
+               result = InkWell(
+                 onTap: onPressed,
 diff --git a/lib/common/widgets/video_card/video_card_h.dart b/lib/common/widgets/video_card/video_card_h.dart
 index 46a9625..03aaee0 100644
 --- a/lib/common/widgets/video_card/video_card_h.dart
@@ -396,18 +432,31 @@ index 11f9d1e..2c2645e 100644
      );
 diff --git a/lib/common/widgets/vr_global_overlay.dart b/lib/common/widgets/vr_global_overlay.dart
 new file mode 100644
-index 0000000..f58bf05
+index 0000000..71d2c87
 --- /dev/null
 +++ b/lib/common/widgets/vr_global_overlay.dart
-@@ -0,0 +1,301 @@
+@@ -0,0 +1,956 @@
 +import 'dart:async';
 +
++import 'package:PiliPlus/common/widgets/animated_height.dart'
++    show RenderAnimatedHeight;
++import 'package:PiliPlus/common/widgets/animated_multi_height.dart'
++    show RenderAnimatedMultiHeight;
++import 'package:PiliPlus/common/widgets/floating_navigation_bar.dart'
++    show FloatingNavigationBar;
 +import 'package:PiliPlus/utils/vr_settings.dart';
++import 'package:flutter/rendering.dart'
++    show
++        RenderAbstractViewport,
++        RenderAnimatedOpacity,
++        RenderBox,
++        RenderIgnorePointer,
++        RenderOffstage,
++        RenderOpacity;
 +import 'package:flutter/services.dart';
 +import 'package:get/get.dart';
 +import 'package:material_ui/material_ui.dart';
 +
-+/// 响应式路由观察者：驱动底部返回胶囊在路由变化时实时刷新。
 +class VrRouteObserver extends NavigatorObserver {
 +  VrRouteObserver._();
 +  static final VrRouteObserver instance = VrRouteObserver._();
@@ -427,16 +476,18 @@ index 0000000..f58bf05
 +  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => _bump();
 +
 +  @override
-+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) => _bump();
++  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
++      _bump();
 +
 +  @override
 +  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) =>
 +      _bump();
 +}
 +
-+/// 全局 VR 悬浮层：
-+/// 1. Android 原生 MethodChannel("pilinavr/gaze") 直通 PICO 眼追悬停光环（绕过 Flutter Engine 过滤）
-+/// 2. 底部居中水平返回胶囊（黑名单 + 全屏自动隐藏）
++/// 1. 在 [child] 之上叠加一条不拦截触摸的返回胶囊；
++/// 2. 自动扫描当前屏幕可见的可交互控件（InkResponse / GestureDetector），
++///    把其窗口坐标系下的矩形与圆角同步给 Android 原生层
++///    MethodChannel("pilinavr/hover")，由系统层完成眼追 hover 高亮。
 +class VrGlobalOverlay extends StatefulWidget {
 +  const VrGlobalOverlay({super.key, required this.child});
 +
@@ -446,170 +497,808 @@ index 0000000..f58bf05
 +  State<VrGlobalOverlay> createState() => _VrGlobalOverlayState();
 +}
 +
-+class _VrGlobalOverlayState extends State<VrGlobalOverlay> {
-+  static const MethodChannel _gazeChannel = MethodChannel('pilinavr/gaze');
-+  Offset? _hoverPos;
-+  Timer? _exitClearTimer;
-+  String _gazeDiag = 'gaze: none yet';
-+  final Map<String, int> _hits = {};
++class _VrGlobalOverlayState extends State<VrGlobalOverlay>
++    with WidgetsBindingObserver {
++  static const MethodChannel _hoverChannel = MethodChannel('pilinavr/hover');
++  static const double _minLogicalSize = 20.0;
++  static const double _scrollHideDelta = 6.0;
++  static const int _maxPhysicalArea = 600000;
++  static const int _maxTargets = 64;
++  static const int _dedupTolerancePx = 2;
++
++  final GlobalKey _rootKey = GlobalKey();
++  final Set<Timer> _timers = <Timer>{};
++  final List<Worker> _workers = <Worker>[];
++  Timer? _debounceTimer;
++  Timer? _scrollIdleTimer;
++  Timer? _periodicTimer;
++  String? _lastSignature;
++  bool _isScrolling = false;
++  bool _disposed = false;
++  double _scrollDragAccum = 0.0;
 +
 +  @override
 +  void initState() {
 +    super.initState();
-+    _gazeChannel.setMethodCallHandler(_handleGazeCall);
++    WidgetsBinding.instance.addObserver(this);
++    _workers.add(
++      ever<bool>(VrSettings.enableHoverHighlight, (_) => _onHoverGateChanged()),
++    );
++    _workers.add(
++      ever<int>(VrRouteObserver.routeVersion, (_) {
++        if (!mounted || _disposed) return;
++        // Drop stale targets immediately, then rescan as transitions settle.
++        _sendEmptyNow();
++        _after(const Duration(milliseconds: 180), _scanAndSync);
++        _after(const Duration(milliseconds: 450), _scanAndSync);
++        _after(const Duration(milliseconds: 800), _scanAndSync);
++      }),
++    );
++    _periodicTimer = Timer.periodic(const Duration(milliseconds: 600), (_) {
++      if (!mounted || _disposed || !_hoverEnabled || _isScrolling) return;
++      _scanAndSync();
++    });
++    _after(const Duration(milliseconds: 300), _scanAndSync);
++    _after(const Duration(milliseconds: 1000), _scanAndSync);
++    _after(const Duration(milliseconds: 2200), _scanAndSync);
 +  }
 +
 +  @override
 +  void dispose() {
-+    _exitClearTimer?.cancel();
-+    _exitClearTimer = null;
-+    _gazeChannel.setMethodCallHandler(null);
++    _disposed = true;
++    WidgetsBinding.instance.removeObserver(this);
++    for (final worker in _workers) {
++      worker.dispose();
++    }
++    _workers.clear();
++    _debounceTimer?.cancel();
++    _debounceTimer = null;
++    _scrollIdleTimer?.cancel();
++    _scrollIdleTimer = null;
++    _periodicTimer?.cancel();
++    _periodicTimer = null;
++    for (final timer in _timers) {
++      timer.cancel();
++    }
++    _timers.clear();
 +    super.dispose();
 +  }
 +
-+  double _resolveDpr() {
-+    var dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 0;
-+    if (dpr <= 0) {
-+      final views = WidgetsBinding.instance.platformDispatcher.views;
-+      if (views.isNotEmpty) dpr = views.first.devicePixelRatio;
++  @override
++  void didChangeMetrics() {
++    _after(const Duration(milliseconds: 150), _scanAndSync);
++  }
++
++  void _after(Duration delay, VoidCallback action) {
++    late final Timer timer;
++    timer = Timer(delay, () {
++      _timers.remove(timer);
++      if (!mounted || _disposed) return;
++      action();
++    });
++    _timers.add(timer);
++  }
++
++  bool get _hoverEnabled => VrSettings.enableHoverHighlight.value;
++
++  void _onHoverGateChanged() {
++    if (!mounted || _disposed) return;
++    if (!_hoverEnabled) {
++      _cancelScanTimers();
++      _sendEmptyNow();
++    } else {
++      _scanAndSync();
 +    }
-+    return dpr > 0 ? dpr : 1.0;
 +  }
 +
-+  void _recordHit(String tag, String detail) {
-+    _hits[tag] = (_hits[tag] ?? 0) + 1;
-+    final summary = _hits.entries.map((e) => '${e.key}:${e.value}').join(' ');
-+    _gazeDiag = '$summary | $detail';
++  void _cancelScanTimers() {
++    _debounceTimer?.cancel();
++    _debounceTimer = null;
++    _scrollIdleTimer?.cancel();
++    _scrollIdleTimer = null;
++    // Keep _periodicTimer alive across hover-highlight off/on toggles;
++    // its callback already no-ops while the gate is disabled.
++    for (final timer in _timers) {
++      timer.cancel();
++    }
++    _timers.clear();
 +  }
 +
-+  Future<void> _handleGazeCall(MethodCall call) async {
-+    if (!mounted) return;
++  void _scanAndSync() {
++    if (_isScrolling) return;
++    if (!mounted || _disposed) return;
++    if (!_hoverEnabled) {
++      _sendEmptyNow();
++      return;
++    }
++    final targets = _collectTargets();
++    unawaited(_sendTargets(targets));
++  }
++
++  void _sendEmptyNow() {
++    unawaited(_sendTargets(const <Map<String, int>>[]));
++  }
++
++  Future<void> _sendTargets(List<Map<String, int>> targets) async {
++    if (_disposed) return;
++    final signature = targets
++        .map((t) => '${t['l']},${t['t']},${t['w']},${t['h']},${t['r']}')
++        .join(';');
++    if (signature == _lastSignature) return;
++    _lastSignature = signature;
 +    try {
-+      final map = call.arguments as Map?;
-+      final tag = '${map?['tag'] ?? '?'}';
-+      final act = (map?['act'] as num?)?.toInt();
-+      final src = map?['src'] ?? '?';
-+      final tool = map?['tool'] ?? '?';
-+      final x = (map?['x'] as num?)?.toDouble();
-+      final y = (map?['y'] as num?)?.toDouble();
-+      final detail = 'act=$act src=$src tool=$tool';
-+      if (call.method == 'a11y') {
-+        setState(() => _recordHit(tag, 'a11y=$act'));
-+        return;
-+      }
-+      if (call.method == 'exit') {
-+        setState(() => _recordHit(tag, detail));
-+        if (_hoverPos != null) {
-+          _exitClearTimer?.cancel();
-+          _exitClearTimer = Timer(const Duration(milliseconds: 80), () {
-+            if (!mounted) return;
-+            setState(() => _hoverPos = null);
-+          });
-+        }
-+        return;
-+      }
-+      if (call.method == 'hover' && x != null && y != null) {
-+        final dpr = _resolveDpr();
-+        setState(() {
-+          _recordHit(tag, detail);
-+          if (VrSettings.enableHoverHighlight.value &&
-+              (act == 9 || act == 7)) {
-+            _exitClearTimer?.cancel();
-+            _hoverPos = Offset(x / dpr, y / dpr);
-+          }
-+        });
-+      }
-+    } catch (_) {}
++      await _hoverChannel.invokeMethod<void>('syncTargets', targets);
++    } on MissingPluginException {
++      // Desktop / test host without the Android channel implementation.
++    } on PlatformException {
++      _lastSignature = null;
++      // Native side unavailable; hover highlight is optional.
++    }
 +  }
 +
-+  void _handlePointerHover(String tag, PointerHoverEvent event) {
-+    _exitClearTimer?.cancel();
-+    setState(() {
-+      _recordHit(tag, 'kind=${event.kind.name}');
-+      if (VrSettings.enableHoverHighlight.value) {
-+        _hoverPos = event.position;
++  bool _onScrollNotification(ScrollNotification notification) {
++    if (notification is ScrollStartNotification) {
++      _scrollDragAccum = 0.0;
++    } else if (notification is ScrollUpdateNotification) {
++      final delta = notification.scrollDelta;
++      if (delta != null && delta != 0) {
++        _scrollDragAccum += delta.abs();
++        if (_scrollDragAccum >= _scrollHideDelta) {
++          _scrollDragAccum = 0.0;
++          _hideForScroll();
++        }
 +      }
++    } else if (notification is ScrollEndNotification) {
++      _scrollDragAccum = 0.0;
++      _isScrolling = false;
++      _scrollIdleTimer?.cancel();
++      _scrollIdleTimer = null;
++      _scheduleDebouncedScan(const Duration(milliseconds: 120));
++    }
++    return false;
++  }
++
++  bool _onScrollMetricsNotification(ScrollMetricsNotification notification) {
++    if (_isScrolling) return false;
++    _scheduleDebouncedScan(const Duration(milliseconds: 150));
++    return false;
++  }
++
++  void _hideForScroll() {
++    _isScrolling = true;
++    _sendEmptyNow();
++    _debounceTimer?.cancel();
++    _debounceTimer = null;
++    _scrollIdleTimer?.cancel();
++    _scrollIdleTimer = Timer(const Duration(milliseconds: 140), () {
++      _scrollIdleTimer = null;
++      if (!mounted || _disposed) return;
++      _isScrolling = false;
++      _scanAndSync();
 +    });
 +  }
 +
-+  void _clearHover() {
-+    _exitClearTimer?.cancel();
-+    if (_hoverPos != null) setState(() => _hoverPos = null);
++  void _scheduleDebouncedScan(Duration delay) {
++    _debounceTimer?.cancel();
++    _debounceTimer = Timer(delay, () {
++      _debounceTimer = null;
++      if (!mounted || _disposed) return;
++      _scanAndSync();
++    });
++  }
++
++  void _onPointerActivity(PointerEvent event) {
++    _after(const Duration(milliseconds: 180), _scanAndSync);
++    _after(const Duration(milliseconds: 500), _scanAndSync);
++  }
++
++  List<Map<String, int>> _collectTargets() {
++    final rootContext = _rootKey.currentContext;
++    if (rootContext is! Element) return const <Map<String, int>>[];
++    final rootBox = rootContext.findRenderObject();
++    if (rootBox is! RenderBox || !rootBox.attached || !rootBox.hasSize) {
++      return const <Map<String, int>>[];
++    }
++    final dpr =
++        MediaQuery.maybeDevicePixelRatioOf(context) ??
++        (WidgetsBinding.instance.platformDispatcher.views.isNotEmpty
++            ? WidgetsBinding
++                  .instance
++                  .platformDispatcher
++                  .views
++                  .first
++                  .devicePixelRatio
++            : 1.0);
++    if (!dpr.isFinite || dpr <= 0) return const <Map<String, int>>[];
++    final viewport = Offset.zero & rootBox.size;
++    final collector = _HoverCollector(
++      rootBox: rootBox,
++      dpr: dpr,
++      viewport: viewport,
++      minLogicalSize: _minLogicalSize,
++      maxPhysicalArea: _maxPhysicalArea,
++      maxTargets: _maxTargets,
++      dedupTolerancePx: _dedupTolerancePx,
++    )..visit(rootContext, viewport, 0, 0);
++    return collector.finish();
 +  }
 +
 +  @override
 +  Widget build(BuildContext context) {
-+    final colorScheme = Theme.of(context).colorScheme;
-+    return MouseRegion(
-+      opaque: false,
-+      onHover: (e) => _handlePointerHover('mr_h', e),
-+      child: Listener(
-+        behavior: HitTestBehavior.translucent,
-+        onPointerHover: (e) => _handlePointerHover('fl_h', e),
-+        onPointerDown: (_) => _clearHover(),
-+        child: Stack(
-+          children: [
-+            widget.child,
-+            if (VrSettings.enableHoverHighlight.value)
-+              Positioned(
-+                top: 6,
-+                left: 8,
-+                right: 8,
-+                child: IgnorePointer(
-+                  child: Center(
-+                    child: Container(
-+                      padding: const EdgeInsets.symmetric(
-+                        horizontal: 10,
-+                        vertical: 3,
-+                      ),
-+                      decoration: BoxDecoration(
-+                        color: Colors.black.withValues(alpha: 0.62),
-+                        borderRadius: BorderRadius.circular(999),
-+                      ),
-+                      child: Text(
-+                        _gazeDiag,
-+                        maxLines: 2,
-+                        overflow: TextOverflow.ellipsis,
-+                        style: const TextStyle(
-+                          fontSize: 10,
-+                          color: Colors.white,
-+                          decoration: TextDecoration.none,
-+                        ),
-+                      ),
-+                    ),
-+                  ),
-+                ),
-+              ),
-+            if (_hoverPos != null && VrSettings.enableHoverHighlight.value)
-+              Positioned(
-+                left: _hoverPos!.dx - 24,
-+                top: _hoverPos!.dy - 24,
-+                child: IgnorePointer(
-+                  child: Container(
-+                    width: 48,
-+                    height: 48,
-+                    decoration: BoxDecoration(
-+                      shape: BoxShape.circle,
-+                      color: colorScheme.primary.withValues(alpha: 0.14),
-+                      border: Border.all(
-+                        color: colorScheme.primary.withValues(alpha: 0.9),
-+                        width: 2.2,
-+                      ),
-+                      boxShadow: [
-+                        BoxShadow(
-+                          color: colorScheme.primary.withValues(alpha: 0.28),
-+                          blurRadius: 12,
-+                        ),
-+                      ],
-+                    ),
-+                  ),
-+                ),
-+              ),
-+            const _VrBackPillOverlay(),
-+          ],
-+        ),
++    return Listener(
++      behavior: HitTestBehavior.translucent,
++      onPointerUp: _onPointerActivity,
++      onPointerCancel: _onPointerActivity,
++      child: Stack(
++        key: _rootKey,
++        children: [
++          NotificationListener<ScrollMetricsNotification>(
++            onNotification: _onScrollMetricsNotification,
++            child: NotificationListener<ScrollNotification>(
++              onNotification: _onScrollNotification,
++              child: widget.child,
++            ),
++          ),
++          const _VrBackPillOverlay(),
++        ],
 +      ),
 +    );
++  }
++}
++
++class _HoverCandidate {
++  const _HoverCandidate({
++    required this.l,
++    required this.t,
++    required this.w,
++    required this.h,
++    required this.r,
++    required this.depth,
++    required this.layer,
++  });
++
++  final int l;
++  final int t;
++  final int w;
++  final int h;
++  final int r;
++  final int depth;
++
++  /// 0 = page content, 1 = bottom navigation, 2 = back pill overlay.
++  final int layer;
++
++  int get area => w * h;
++}
++
++class _HoverCollector {
++  static const double _minClippedLogicalSize = 24.0;
++  static const double _defaultLogicalRadius = 8.0;
++  static const int _layerContent = 0;
++  static const int _layerBottomNav = 1;
++  static const int _layerBackPill = 2;
++
++  _HoverCollector({
++    required this.rootBox,
++    required this.dpr,
++    required this.viewport,
++    required this.minLogicalSize,
++    required this.maxPhysicalArea,
++    required this.maxTargets,
++    required this.dedupTolerancePx,
++  });
++
++  final RenderBox rootBox;
++  final double dpr;
++  final Rect viewport;
++  final double minLogicalSize;
++  final int maxPhysicalArea;
++  final int maxTargets;
++  final int dedupTolerancePx;
++  final List<_HoverCandidate> _candidates = <_HoverCandidate>[];
++  final List<Rect> _bottomNavRects = <Rect>[];
++
++  Rect? _boxRect(RenderObject? renderObject) {
++    if (renderObject is! RenderBox ||
++        !renderObject.attached ||
++        !renderObject.hasSize ||
++        !rootBox.attached) {
++      return null;
++    }
++    try {
++      final topLeft = renderObject.localToGlobal(
++        Offset.zero,
++        ancestor: rootBox,
++      );
++      final bottomRight = renderObject.localToGlobal(
++        renderObject.size.bottomRight(Offset.zero),
++        ancestor: rootBox,
++      );
++      final rect = Rect.fromPoints(topLeft, bottomRight);
++      return rect.isFinite ? rect : null;
++    } catch (_) {
++      return null;
++    }
++  }
++
++  Rect? _clipForWidget(Widget widget, Element element) {
++    if (widget is ClipRect) {
++      if (widget.clipBehavior == Clip.none) return null;
++      return _boxRect(element.findRenderObject());
++    }
++    if (widget is ClipRRect) {
++      if (widget.clipBehavior == Clip.none) return null;
++      return _boxRect(element.findRenderObject());
++    }
++    if (widget is ClipOval) {
++      if (widget.clipBehavior == Clip.none) return null;
++      return _boxRect(element.findRenderObject());
++    }
++    if (widget is ClipPath) {
++      if (widget.clipBehavior == Clip.none) return null;
++      return _boxRect(element.findRenderObject());
++    }
++    return null;
++  }
++
++  double? _resolveBorderRadius(
++    BorderRadiusGeometry? radius,
++    BuildContext context,
++  ) {
++    if (radius == null) return null;
++    final resolved = radius.resolve(
++      Directionality.maybeOf(context) ?? TextDirection.ltr,
++    );
++    var maxRadius = 0.0;
++    for (final corner in <Radius>[
++      resolved.topLeft,
++      resolved.topRight,
++      resolved.bottomLeft,
++      resolved.bottomRight,
++    ]) {
++      if (corner.x.isFinite && corner.x > maxRadius) {
++        maxRadius = corner.x;
++      }
++    }
++    return maxRadius;
++  }
++
++  double? _resolveShapeRadius(
++    ShapeBorder? shape,
++    BuildContext context,
++    Size size,
++  ) {
++    if (shape == null) return null;
++    if (shape is RoundedRectangleBorder) {
++      return _resolveBorderRadius(shape.borderRadius, context);
++    }
++    if (shape is StadiumBorder || shape is CircleBorder) {
++      return size.shortestSide / 2;
++    }
++    if (shape is ContinuousRectangleBorder) {
++      return _resolveBorderRadius(shape.borderRadius, context);
++    }
++    return null;
++  }
++
++  double? _explicitRadius(Widget widget, BuildContext context, Size size) {
++    if (widget is InkResponse) {
++      final radius = _resolveBorderRadius(widget.borderRadius, context);
++      if (radius != null && radius > 0) return radius;
++      final customRadius = _resolveShapeRadius(
++        widget.customBorder,
++        context,
++        size,
++      );
++      if (customRadius != null && customRadius > 0) return customRadius;
++    }
++    return null;
++  }
++
++  double? _ancestorRadius(Element element, Rect selfRawRect) {
++    final selfArea = selfRawRect.width * selfRawRect.height;
++    if (selfArea <= 0) return null;
++    double? found;
++    var checked = 0;
++    element.visitAncestorElements((parent) {
++      // Material wraps its child in several internal widgets, so the nearest
++      // Material can be more than six ancestors above the InkResponse.
++      if (checked >= 24) return false;
++      checked++;
++      final widget = parent.widget;
++      double? radius;
++      if (widget is ClipRRect) {
++        if (widget.clipper == null) {
++          radius = _resolveBorderRadius(widget.borderRadius, parent);
++        }
++      } else if (widget is Material) {
++        radius = _resolveBorderRadius(widget.borderRadius, parent);
++        if (radius == null || radius <= 0) {
++          radius = _resolveShapeRadius(widget.shape, parent, selfRawRect.size);
++        }
++      } else if (widget is PhysicalModel) {
++        radius = _resolveBorderRadius(widget.borderRadius, parent);
++      } else if (widget is PhysicalShape) {
++        final clipper = widget.clipper;
++        if (clipper is ShapeBorderClipper) {
++          radius = _resolveShapeRadius(
++            clipper.shape,
++            parent,
++            selfRawRect.size,
++          );
++        }
++      } else if (widget is DecoratedBox) {
++        final decoration = widget.decoration;
++        if (decoration is BoxDecoration) {
++          if (decoration.borderRadius != null) {
++            radius = _resolveBorderRadius(decoration.borderRadius, parent);
++          } else if (decoration.shape == BoxShape.circle) {
++            radius = selfRawRect.shortestSide / 2;
++          }
++        }
++      }
++      if (radius == null || !radius.isFinite || radius <= 0) return true;
++      final parentBox = parent.findRenderObject();
++      final parentRect = _boxRect(parentBox);
++      if (parentRect == null ||
++          parentRect.width <= 0 ||
++          parentRect.height <= 0) {
++        return true;
++      }
++      if (parentRect.width * parentRect.height > selfArea * 1.2 + 0.01) {
++        return true;
++      }
++      found = radius;
++      return false;
++    });
++    return found;
++  }
++
++  bool _isRouteVisible(Element element) {
++    try {
++      final route = ModalRoute.of(element);
++      if (route == null) return true;
++      if (!route.isCurrent) return false;
++      final animation = route.animation;
++      if (animation != null && animation.status == AnimationStatus.reverse) {
++        return false;
++      }
++      return true;
++    } catch (_) {
++      return true;
++    }
++  }
++
++  bool _hasModalBarrierAncestor(Element element) {
++    var found = false;
++    element.visitAncestorElements((parent) {
++      if (parent.widget is ModalBarrier) {
++        found = true;
++        return false;
++      }
++      return true;
++    });
++    return found;
++  }
++
++  bool _isFullScreenGestureBackground(Element element) {
++    final rect = _boxRect(element.findRenderObject());
++    if (rect == null) return false;
++    return rect.width >= viewport.width * 0.85 &&
++        rect.height >= viewport.height * 0.5;
++  }
++
++  void _tryAddTarget(
++    Element element,
++    Widget widget,
++    Rect clipRect,
++    int depth,
++    int layer,
++  ) {
++    final renderObject = element.findRenderObject();
++    final rawRect = _boxRect(renderObject);
++    if (rawRect == null) return;
++    final visibleRect = rawRect.intersect(clipRect);
++    if (!visibleRect.isFinite ||
++        visibleRect.width <= 0 ||
++        visibleRect.height <= 0) {
++      return;
++    }
++    final isClipped =
++        (rawRect.width - visibleRect.width).abs() > 0.01 ||
++        (rawRect.height - visibleRect.height).abs() > 0.01;
++    if (isClipped &&
++        (visibleRect.width < _minClippedLogicalSize ||
++            visibleRect.height < _minClippedLogicalSize)) {
++      return;
++    }
++    if (visibleRect.width < minLogicalSize ||
++        visibleRect.height < minLogicalSize) {
++      return;
++    }
++    if (!_isRouteVisible(element)) return;
++
++    final l = (visibleRect.left * dpr).round();
++    final t = (visibleRect.top * dpr).round();
++    final w = (visibleRect.width * dpr).round();
++    final h = (visibleRect.height * dpr).round();
++    if (w <= 0 || h <= 0) return;
++    if (w * h >= maxPhysicalArea) return;
++
++    var logicalRadius =
++        _explicitRadius(widget, element, rawRect.size) ??
++        _ancestorRadius(element, rawRect) ??
++        0.0;
++    if (!logicalRadius.isFinite || logicalRadius <= 0) {
++      logicalRadius = _defaultLogicalRadius;
++    }
++    final maxRadius = (w < h ? w : h) ~/ 2;
++    var r = (logicalRadius * dpr).round();
++    if (r < 0) r = 0;
++    if (r > maxRadius) r = maxRadius;
++
++    _candidates.add(
++      _HoverCandidate(
++        l: l,
++        t: t,
++        w: w,
++        h: h,
++        r: r,
++        depth: depth,
++        layer: layer,
++      ),
++    );
++  }
++
++  /// Records the visible part of a bottom navigation bar painted above body.
++  void _recordBottomNavRect(Element element, Rect clipRect) {
++    if (!_isRouteVisible(element)) return;
++    final rawRect = _boxRect(element.findRenderObject());
++    if (rawRect == null) return;
++    final visibleRect = rawRect.intersect(clipRect);
++    if (!visibleRect.isFinite ||
++        visibleRect.width <= 0 ||
++        visibleRect.height <= 0) {
++      return;
++    }
++    _bottomNavRects.add(visibleRect);
++  }
++
++  /// Clips page-content targets where visible bottom navigation covers them.
++  void _clipContentBelowBottomNav() {
++    if (_bottomNavRects.isEmpty) return;
++    final kept = <_HoverCandidate>[];
++    for (final candidate in _candidates) {
++      if (candidate.layer != _layerContent) {
++        kept.add(candidate);
++        continue;
++      }
++      final left = candidate.l;
++      final right = candidate.l + candidate.w;
++      var bottom = candidate.t + candidate.h;
++      var clipped = false;
++      for (final navRect in _bottomNavRects) {
++        final navLeft = (navRect.left * dpr).floor();
++        final navRight = (navRect.right * dpr).ceil();
++        if (right <= navLeft || left >= navRight) continue;
++        final navTop = (navRect.top * dpr).floor();
++        if (bottom > navTop) {
++          bottom = navTop;
++          clipped = true;
++        }
++      }
++      if (!clipped) {
++        kept.add(candidate);
++        continue;
++      }
++      final newHeight = bottom - candidate.t;
++      if (newHeight <= 0) continue;
++      final newHeightLogical = newHeight / dpr;
++      final widthLogical = candidate.w / dpr;
++      if (widthLogical < _minClippedLogicalSize ||
++          newHeightLogical < _minClippedLogicalSize) {
++        continue;
++      }
++      if (widthLogical < minLogicalSize || newHeightLogical < minLogicalSize) {
++        continue;
++      }
++      final maxRadius =
++          (candidate.w < newHeight ? candidate.w : newHeight) ~/ 2;
++      final newRadius = candidate.r > maxRadius ? maxRadius : candidate.r;
++      kept.add(
++        _HoverCandidate(
++          l: candidate.l,
++          t: candidate.t,
++          w: candidate.w,
++          h: newHeight,
++          r: newRadius,
++          depth: candidate.depth,
++          layer: candidate.layer,
++        ),
++      );
++    }
++    _candidates
++      ..clear()
++      ..addAll(kept);
++  }
++
++  /// Returns whether the subtree contains a collected InkResponse target.
++  bool visit(
++    Element element,
++    Rect clipRect,
++    int inkDepth,
++    int depth, [
++    int layer = 0,
++  ]) {
++    final widget = element.widget;
++    if (widget is Offstage && widget.offstage) return false;
++    if (widget is Visibility && !widget.visible) return false;
++    if (widget is IgnorePointer && widget.ignoring) return false;
++    if (widget is AbsorbPointer && widget.absorbing) return false;
++    if (widget is Opacity && widget.opacity <= 0.01) return false;
++    if (widget is AnimatedOpacity && widget.opacity <= 0.01) return false;
++
++    final renderObject = element is RenderObjectElement
++        ? element.renderObject
++        : null;
++    // A zero-sized ancestor cannot paint or hit-test its descendants. Some
++    // animated containers keep laying out their hidden child at full size
++    // inside a zero-sized box, so element-tree traversal must stop here.
++    if (renderObject is RenderBox &&
++        (!renderObject.attached ||
++            !renderObject.hasSize ||
++            renderObject.size.isEmpty)) {
++      return false;
++    }
++    if (renderObject is RenderIgnorePointer && renderObject.ignoring) {
++      return false;
++    }
++    if (renderObject is RenderOffstage && renderObject.offstage) return false;
++    if (renderObject is RenderOpacity && renderObject.opacity <= 0.01) {
++      return false;
++    }
++    if (renderObject is RenderAnimatedOpacity &&
++        renderObject.opacity.value <= 0.01) {
++      return false;
++    }
++
++    var effectiveClip = clipRect;
++    final clipBox = _clipForWidget(widget, element);
++    if (clipBox != null) {
++      effectiveClip = effectiveClip.intersect(clipBox);
++      if (effectiveClip.width <= 0 || effectiveClip.height <= 0) return false;
++    }
++    if (renderObject is RenderAbstractViewport) {
++      final viewportRect = _boxRect(renderObject);
++      if (viewportRect == null) return false;
++      effectiveClip = effectiveClip.intersect(viewportRect);
++      if (effectiveClip.width <= 0 || effectiveClip.height <= 0) return false;
++    }
++    if ((renderObject is RenderAnimatedHeight &&
++            renderObject.clipBehavior != Clip.none) ||
++        (renderObject is RenderAnimatedMultiHeight &&
++            renderObject.clipBehavior != Clip.none)) {
++      final animatedRect = _boxRect(renderObject);
++      if (animatedRect == null) return false;
++      effectiveClip = effectiveClip.intersect(animatedRect);
++      if (effectiveClip.width <= 0 || effectiveClip.height <= 0) return false;
++    }
++
++    final isBottomNav =
++        widget is NavigationBar ||
++        widget is BottomNavigationBar ||
++        widget is FloatingNavigationBar;
++    final childLayer = widget is _VrBackPillOverlay
++        ? _layerBackPill
++        : isBottomNav
++        ? _layerBottomNav
++        : layer;
++    if (isBottomNav) _recordBottomNavRect(element, effectiveClip);
++
++    final isActionableInk =
++        widget is InkResponse &&
++        (widget.onTap != null ||
++            widget.onLongPress != null ||
++            widget.onDoubleTap != null);
++    var selfCollectedInk = false;
++    if (isActionableInk) {
++      _tryAddTarget(element, widget, effectiveClip, depth, childLayer);
++      selfCollectedInk = true;
++    }
++    final isGestureDetectorWithTap =
++        widget is GestureDetector && widget.onTap != null;
++
++    var hasCollectedInkInSubtree = false;
++    final childInkDepth = isActionableInk ? inkDepth + 1 : inkDepth;
++    element.visitChildren((child) {
++      if (visit(
++        child,
++        effectiveClip,
++        childInkDepth,
++        depth + 1,
++        childLayer,
++      )) {
++        hasCollectedInkInSubtree = true;
++      }
++    });
++
++    if (isGestureDetectorWithTap &&
++        inkDepth == 0 &&
++        !hasCollectedInkInSubtree &&
++        !_hasModalBarrierAncestor(element) &&
++        !_isFullScreenGestureBackground(element)) {
++      _tryAddTarget(element, widget, effectiveClip, depth, childLayer);
++    }
++    return selfCollectedInk || hasCollectedInkInSubtree;
++  }
++
++  List<Map<String, int>> finish() {
++    _clipContentBelowBottomNav();
++    final unique = <_HoverCandidate>[];
++    for (final candidate in _candidates) {
++      final existingIndex = unique.indexWhere(
++        (existing) =>
++            (existing.l - candidate.l).abs() <= dedupTolerancePx &&
++            (existing.t - candidate.t).abs() <= dedupTolerancePx &&
++            (existing.w - candidate.w).abs() <= dedupTolerancePx &&
++            (existing.h - candidate.h).abs() <= dedupTolerancePx,
++      );
++      if (existingIndex < 0) {
++        unique.add(candidate);
++        continue;
++      }
++      final existing = unique[existingIndex];
++      final candidateBetter =
++          candidate.layer > existing.layer ||
++          (candidate.layer == existing.layer &&
++              (candidate.r > existing.r ||
++                  (candidate.r == existing.r &&
++                      candidate.depth > existing.depth)));
++      if (candidateBetter) {
++        unique[existingIndex] = candidate;
++      }
++    }
++
++    var selected = unique;
++    if (selected.length > maxTargets) {
++      selected = List<_HoverCandidate>.of(unique)
++        ..sort((a, b) {
++          final layerOrder = b.layer.compareTo(a.layer);
++          if (layerOrder != 0) return layerOrder;
++          final aIsButton = a.area <= 180000 ? 0 : 1;
++          final bIsButton = b.area <= 180000 ? 0 : 1;
++          if (aIsButton != bIsButton) return aIsButton.compareTo(bIsButton);
++          if (aIsButton == 0) {
++            final areaOrder = a.area.compareTo(b.area);
++            if (areaOrder != 0) return areaOrder;
++          }
++          final topOrder = a.t.compareTo(b.t);
++          if (topOrder != 0) return topOrder;
++          return a.area.compareTo(b.area);
++        });
++      selected = selected.sublist(0, maxTargets);
++    }
++
++    selected.sort((a, b) {
++      final layerOrder = a.layer.compareTo(b.layer);
++      if (layerOrder != 0) return layerOrder;
++      final areaOrder = b.area.compareTo(a.area);
++      if (areaOrder != 0) return areaOrder;
++      final topOrder = a.t.compareTo(b.t);
++      if (topOrder != 0) return topOrder;
++      return a.l.compareTo(b.l);
++    });
++
++    return selected
++        .map(
++          (candidate) => <String, int>{
++            'l': candidate.l,
++            't': candidate.t,
++            'w': candidate.w,
++            'h': candidate.h,
++            'r': candidate.r,
++          },
++        )
++        .toList(growable: false);
 +  }
 +}
 +
@@ -657,7 +1346,9 @@ index 0000000..f58bf05
 +          child: Transform.scale(
 +            scale: scale,
 +            child: Material(
-+              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.94),
++              color: colorScheme.surfaceContainerHighest.withValues(
++                alpha: 0.94,
++              ),
 +              elevation: 8,
 +              borderRadius: BorderRadius.circular(999),
 +              clipBehavior: Clip.antiAlias,
@@ -699,6 +1390,128 @@ index 0000000..f58bf05
 +        ),
 +      );
 +    });
++  }
++}
+diff --git a/lib/common/widgets/vr_press_ink.dart b/lib/common/widgets/vr_press_ink.dart
+new file mode 100644
+index 0000000..fd74020
+--- /dev/null
++++ b/lib/common/widgets/vr_press_ink.dart
+@@ -0,0 +1,116 @@
++import 'package:material_ui/material_ui.dart';
++
++/// A pressed ink tint that is fully visible on the first frame and stays at
++/// full strength for as long as the pointer is held down.
++///
++/// Flutter's built-in splashes fade in over 150-220 ms. Under PICO gaze input
++/// the system highlight withdraws as soon as ACTION_DOWN arrives, so that fade
++/// leaves a visible gap before Flutter's own pressed state becomes noticeable.
++/// This feature paints immediately and only fades after confirm/cancel.
++class VrPressInk extends InteractiveInkFeature {
++  VrPressInk({
++    required super.controller,
++    required super.referenceBox,
++    required super.color,
++    required Offset position,
++    required this.textDirection,
++    this.rectCallback,
++    BorderRadius? borderRadius,
++    ShapeBorder? customBorder,
++    super.onRemoved,
++  }) : _borderRadius = borderRadius ?? BorderRadius.zero,
++       _alpha = AnimationController(
++         vsync: controller.vsync,
++         duration: const Duration(milliseconds: 140),
++         value: 1.0,
++       ) {
++    super.customBorder = customBorder;
++    _alpha.addListener(controller.markNeedsPaint);
++    _alpha.addStatusListener((status) {
++      if (status == AnimationStatus.dismissed) dispose();
++    });
++    controller.addInkFeature(this);
++  }
++
++  static const InteractiveInkFeatureFactory splashFactory =
++      _VrPressInkFactory();
++
++  final TextDirection textDirection;
++  final RectCallback? rectCallback;
++  final BorderRadius _borderRadius;
++  final AnimationController _alpha;
++
++  @override
++  void confirm() => _fadeOut();
++
++  @override
++  void cancel() => _fadeOut();
++
++  void _fadeOut() {
++    if (_alpha.isAnimating) return;
++    _alpha.reverse();
++  }
++
++  @override
++  void paintFeature(Canvas canvas, Matrix4 transform) {
++    final opacity = _alpha.value;
++    if (opacity <= 0 || color.a <= 0) return;
++    final rect = rectCallback?.call() ?? Offset.zero & referenceBox.size;
++    if (rect.isEmpty) return;
++    final paint = Paint()..color = color.withValues(alpha: color.a * opacity);
++    final originOffset = MatrixUtils.getAsTranslation(transform);
++    canvas.save();
++    if (originOffset == null) {
++      canvas.transform(transform.storage);
++    } else {
++      canvas.translate(originOffset.dx, originOffset.dy);
++    }
++    if (customBorder != null) {
++      canvas.clipPath(
++        customBorder!.getOuterPath(rect, textDirection: textDirection),
++      );
++    } else if (_borderRadius != BorderRadius.zero) {
++      canvas.clipRRect(_borderRadius.toRRect(rect));
++    }
++    canvas
++      ..drawRect(rect, paint)
++      ..restore();
++  }
++
++  @override
++  void dispose() {
++    _alpha.dispose();
++    super.dispose();
++  }
++}
++
++class _VrPressInkFactory extends InteractiveInkFeatureFactory {
++  const _VrPressInkFactory();
++
++  @override
++  InteractiveInkFeature create({
++    required MaterialInkController controller,
++    required RenderBox referenceBox,
++    required Offset position,
++    required Color color,
++    required TextDirection textDirection,
++    bool containedInkWell = false,
++    RectCallback? rectCallback,
++    BorderRadius? borderRadius,
++    ShapeBorder? customBorder,
++    double? radius,
++    VoidCallback? onRemoved,
++  }) {
++    return VrPressInk(
++      controller: controller,
++      referenceBox: referenceBox,
++      color: color,
++      position: position,
++      textDirection: textDirection,
++      rectCallback: rectCallback,
++      borderRadius: borderRadius,
++      customBorder: customBorder,
++      onRemoved: onRemoved,
++    );
 +  }
 +}
 diff --git a/lib/main.dart b/lib/main.dart
@@ -885,7 +1698,7 @@ index 6912ced..a891b26 100644
          onPressed: () {
 diff --git a/lib/pages/setting/pages/vr_setting.dart b/lib/pages/setting/pages/vr_setting.dart
 new file mode 100644
-index 0000000..0499fd4
+index 0000000..b91e8ec
 --- /dev/null
 +++ b/lib/pages/setting/pages/vr_setting.dart
 @@ -0,0 +1,209 @@
@@ -924,8 +1737,8 @@ index 0000000..0499fd4
 +          const Divider(height: 20),
 +          const _SectionTitle('悬停凝视与热区'),
 +          SwitchListTile(
-+            title: const Text('全局悬停凝视高亮与光环'),
-+            subtitle: const Text('通过 Android 原生层直通 PICO 眼追悬停坐标，实时显示凝视光环'),
++            title: const Text('眼追卡片与按钮高亮'),
++            subtitle: const Text('自动同步当前页面按钮与卡片热区至 PICO 系统层，实现原生圆角眼追高亮（滚动时自动隐藏）'),
 +            value: VrSettings.enableHoverHighlight.value,
 +            onChanged: VrSettings.setEnableHoverHighlight,
 +          ),
@@ -1255,18 +2068,19 @@ index 2c1c1b0..4f3ba5b 100644
                          minHeight: isDesktop
                              ? desktopProgressInteractiveHeight
 diff --git a/lib/utils/theme_utils.dart b/lib/utils/theme_utils.dart
-index eb66a3b..0e3620c 100644
+index eb66a3b..c8deb12 100644
 --- a/lib/utils/theme_utils.dart
 +++ b/lib/utils/theme_utils.dart
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,8 @@
  import 'package:PiliPlus/common/style.dart';
++import 'package:PiliPlus/common/widgets/vr_press_ink.dart';
  import 'package:PiliPlus/utils/extension/theme_ext.dart';
  import 'package:PiliPlus/utils/storage_pref.dart';
 +import 'package:PiliPlus/utils/vr_settings.dart';
  import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoThemeData;
  import 'package:flutter/foundation.dart' show PlatformDispatcher;
  import 'package:material_ui/material_ui.dart';
-@@ -33,6 +34,12 @@ abstract final class ThemeUtils {
+@@ -33,6 +35,13 @@ abstract final class ThemeUtils {
    }) {
      final fontWeight = Pref.appFontWeight;
      final fontFamily = Pref.appFont;
@@ -1275,11 +2089,12 @@ index eb66a3b..0e3620c 100644
 +    bool isHoverOrFocus(Set<WidgetState> states) =>
 +        hoverEnabled &&
 +        (states.contains(WidgetState.hovered) ||
-+            states.contains(WidgetState.focused));
++            states.contains(WidgetState.focused) ||
++            states.contains(WidgetState.pressed));
  
      TextTheme? textTheme;
      if (fontWeight != .normal) {
-@@ -61,6 +68,15 @@ abstract final class ThemeUtils {
+@@ -61,6 +70,21 @@ abstract final class ThemeUtils {
        colorScheme: colorScheme,
        fontFamily: fontFamily,
        textTheme: textTheme,
@@ -1290,12 +2105,18 @@ index eb66a3b..0e3620c 100644
 +          ? colorScheme.primary.withValues(alpha: isDark ? 0.22 : 0.16)
 +          : null,
 +      highlightColor: hoverEnabled
-+          ? colorScheme.primary.withValues(alpha: isDark ? 0.14 : 0.09)
++          ? colorScheme.primary.withValues(alpha: isDark ? 0.24 : 0.18)
++          : null,
++      // PICO withdraws its native gaze highlight on pinch-down. Paint our own
++      // pressed tint on the first frame and keep it while the pointer is held.
++      splashFactory: hoverEnabled ? VrPressInk.splashFactory : null,
++      splashColor: hoverEnabled
++          ? colorScheme.primary.withValues(alpha: isDark ? 0.26 : 0.20)
 +          : null,
        appBarTheme: AppBarTheme(
          elevation: 0,
          titleSpacing: 0,
-@@ -112,6 +128,31 @@ abstract final class ThemeUtils {
+@@ -112,6 +136,31 @@ abstract final class ThemeUtils {
            borderRadius: BorderRadius.all(Radius.circular(12)),
          ),
          controlAffinity: .leading,
@@ -1307,7 +2128,7 @@ index eb66a3b..0e3620c 100644
 +          minimumSize: WidgetStatePropertyAll(Size.square(minTapSize)),
 +          overlayColor: WidgetStateProperty.resolveWith(
 +            (states) => isHoverOrFocus(states)
-+                ? colorScheme.primary.withValues(alpha: isDark ? 0.18 : 0.12)
++                ? colorScheme.primary.withValues(alpha: isDark ? 0.26 : 0.20)
 +                : null,
 +          ),
 +          side: WidgetStateProperty.resolveWith(
@@ -1327,7 +2148,7 @@ index eb66a3b..0e3620c 100644
        ),
        cardTheme: CardThemeData(
          elevation: 1,
-@@ -162,7 +203,7 @@ abstract final class ThemeUtils {
+@@ -162,7 +211,7 @@ abstract final class ThemeUtils {
        ),
        switchTheme: const SwitchThemeData(
          padding: .zero,
