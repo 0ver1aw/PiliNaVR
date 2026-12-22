@@ -30,7 +30,7 @@ index f507700..6c86deb 100644
          methodChannel.setMethodCallHandler { call, result ->
              when (call.method) {
                  else -> result.notImplemented()
-@@ -22,6 +31,96 @@ class MainActivity : AudioServiceActivity() {
+@@ -22,6 +31,113 @@ class MainActivity : AudioServiceActivity() {
          }
      }
  
@@ -435,59 +435,59 @@ index 0000000..99edcd3
 +                child: IgnorePointer(
 +                  child: Center(
 +                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.62),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        _gazeDiag,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 10,
-                          color: Colors.white,
-                          decoration: TextDecoration.none,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            if (_hoverPos != null && VrSettings.enableHoverHighlight.value)
-              Positioned(
-                left: _hoverPos!.dx - 24,
-                top: _hoverPos!.dy - 24,
-                child: IgnorePointer(
-                  child: Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: colorScheme.primary.withValues(alpha: 0.14),
-                      border: Border.all(
-                        color: colorScheme.primary.withValues(alpha: 0.9),
-                        width: 2.2,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: colorScheme.primary.withValues(alpha: 0.28),
-                          blurRadius: 12,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            const _VrBackPillOverlay(),
-          ],
-        ),
-      ),
-    );
-  }
++                      padding: const EdgeInsets.symmetric(
++                        horizontal: 10,
++                        vertical: 3,
++                      ),
++                      decoration: BoxDecoration(
++                        color: Colors.black.withValues(alpha: 0.62),
++                        borderRadius: BorderRadius.circular(999),
++                      ),
++                      child: Text(
++                        _gazeDiag,
++                        maxLines: 2,
++                        overflow: TextOverflow.ellipsis,
++                        style: const TextStyle(
++                          fontSize: 10,
++                          color: Colors.white,
++                          decoration: TextDecoration.none,
++                        ),
++                      ),
++                    ),
++                  ),
++                ),
++              ),
++            if (_hoverPos != null && VrSettings.enableHoverHighlight.value)
++              Positioned(
++                left: _hoverPos!.dx - 24,
++                top: _hoverPos!.dy - 24,
++                child: IgnorePointer(
++                  child: Container(
++                    width: 48,
++                    height: 48,
++                    decoration: BoxDecoration(
++                      shape: BoxShape.circle,
++                      color: colorScheme.primary.withValues(alpha: 0.14),
++                      border: Border.all(
++                        color: colorScheme.primary.withValues(alpha: 0.9),
++                        width: 2.2,
++                      ),
++                      boxShadow: [
++                        BoxShadow(
++                          color: colorScheme.primary.withValues(alpha: 0.28),
++                          blurRadius: 12,
++                        ),
++                      ],
++                    ),
++                  ),
++                ),
++              ),
++            const _VrBackPillOverlay(),
++          ],
++        ),
++      ),
++    );
++  }
 +}
 +
 +class _VrBackPillOverlay extends StatelessWidget {
