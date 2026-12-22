@@ -1,5 +1,5 @@
 diff --git a/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt b/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt
-index f507700..6c86deb 100644
+index f507700..176c864 100644
 --- a/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt
 +++ b/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt
 @@ -3,6 +3,11 @@ package com.example.pilinara
@@ -14,7 +14,7 @@ index f507700..6c86deb 100644
  import android.view.WindowManager.LayoutParams
  import com.ryanheise.audioservice.AudioServiceActivity
  import io.flutter.embedding.engine.FlutterEngine
-@@ -10,11 +15,15 @@ import io.flutter.plugin.common.MethodChannel
+@@ -10,11 +15,16 @@ import io.flutter.plugin.common.MethodChannel
  
  class MainActivity : AudioServiceActivity() {
      private lateinit var methodChannel: MethodChannel
@@ -27,10 +27,11 @@ index f507700..6c86deb 100644
          methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "PiliNara")
 +        gazeChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pilinavr/gaze")
 +        installGazeProbes()
++        installHoverNode()
          methodChannel.setMethodCallHandler { call, result ->
              when (call.method) {
                  else -> result.notImplemented()
-@@ -22,6 +31,113 @@ class MainActivity : AudioServiceActivity() {
+@@ -22,6 +32,138 @@ class MainActivity : AudioServiceActivity() {
          }
      }
  
@@ -120,6 +121,31 @@ index f507700..6c86deb 100644
 +        }
 +        decor.post {
 +            findViewById<View>(android.R.id.content)?.let { attachViewProbes(it) }
++        }
++    }
++
++    private fun installHoverNode() {
++        val decor = window.decorView
++        decor.post {
++            val content = findViewById<ViewGroup>(android.R.id.content) ?: return@post
++            val overlay = object : View(this) {
++                override fun onTouchEvent(event: MotionEvent): Boolean = false
++            }
++            overlay.isClickable = true
++            overlay.isFocusable = false
++            overlay.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
++            overlay.setOnClickListener { }
++            overlay.setOnHoverListener { _, ev ->
++                forwardGazeEvent("node_h", ev)
++                false
++            }
++            content.addView(
++                overlay,
++                ViewGroup.LayoutParams(
++                    ViewGroup.LayoutParams.MATCH_PARENT,
++                    ViewGroup.LayoutParams.MATCH_PARENT
++                )
++            )
 +        }
 +    }
 +
@@ -289,7 +315,7 @@ index 11f9d1e..2c2645e 100644
      );
 diff --git a/lib/common/widgets/vr_global_overlay.dart b/lib/common/widgets/vr_global_overlay.dart
 new file mode 100644
-index 0000000..99edcd3
+index 0000000..2f8690f
 --- /dev/null
 +++ b/lib/common/widgets/vr_global_overlay.dart
 @@ -0,0 +1,285 @@
