@@ -1,8 +1,8 @@
 diff --git a/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt b/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt
-index f507700..a144052 100644
+index f507700..0c0f07e 100644
 --- a/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt
 +++ b/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt
-@@ -3,18 +3,31 @@ package com.example.pilinara
+@@ -3,18 +3,36 @@ package com.example.pilinara
  import android.content.res.Configuration
  import android.os.Build
  import android.os.Bundle
@@ -10,7 +10,6 @@ index f507700..a144052 100644
 +import android.view.MotionEvent
 +import android.view.View
 +import android.view.ViewGroup
-+import android.view.ViewTreeObserver
 +import android.view.Window
 +import android.view.accessibility.AccessibilityEvent
  import android.view.WindowManager.LayoutParams
@@ -23,6 +22,12 @@ index f507700..a144052 100644
      private lateinit var methodChannel: MethodChannel
 +    private var gazeChannel: MethodChannel? = null
 +    private var gazeEventCount = 0
++    private val contentLoc = IntArray(2)
++    private val sourceLoc = IntArray(2)
++    private val hoverCells = mutableListOf<View>()
++    private var lastGridW = 0
++    private var lastGridH = 0
++    private var gridLayoutListenerAdded = false
  
      override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
          super.configureFlutterEngine(flutterEngine)
@@ -34,23 +39,49 @@ index f507700..a144052 100644
          methodChannel.setMethodCallHandler { call, result ->
              when (call.method) {
                  else -> result.notImplemented()
-@@ -22,6 +35,176 @@ class MainActivity : AudioServiceActivity() {
+@@ -22,6 +40,211 @@ class MainActivity : AudioServiceActivity() {
          }
      }
  
-+    private fun forwardGazeEvent(tag: String, ev: MotionEvent) {
++    private fun forwardGazeEvent(
++        tag: String,
++        ev: MotionEvent,
++        sourceView: View? = null,
++        fallbackOffsetX: Float = 0f,
++        fallbackOffsetY: Float = 0f,
++    ) {
 +        gazeEventCount += 1
 +        val act = ev.actionMasked
 +        val tool = if (ev.pointerCount > 0) ev.getToolType(0) else -1
++        val lx = ev.x
++        val ly = ev.y
++        var x = fallbackOffsetX + lx
++        var y = fallbackOffsetY + ly
++        val content = findViewById<View>(android.R.id.content)
++        val src = sourceView ?: window.decorView
++        if (content != null && content.width > 0 && content.height > 0 &&
++            content.isLaidOut && src.isLaidOut
++        ) {
++            content.getLocationInWindow(contentLoc)
++            src.getLocationInWindow(sourceLoc)
++            x = (sourceLoc[0] - contentLoc[0]) + lx
++            y = (sourceLoc[1] - contentLoc[1]) + ly
++        }
 +        val payload = mapOf(
 +            "tag" to tag,
 +            "act" to act,
 +            "src" to ev.source,
 +            "tool" to tool,
 +            "cnt" to gazeEventCount,
-+            "x" to ev.x.toDouble(),
-+            "y" to ev.y.toDouble(),
++            "x" to x.toDouble(),
++            "y" to y.toDouble(),
 +        )
++        if (act == MotionEvent.ACTION_HOVER_ENTER || act == MotionEvent.ACTION_HOVER_EXIT) {
++            android.util.Log.d(
++                "PiliNaVR",
++                "gaze tag=$tag act=$act src=${ev.source} tool=$tool x=$x y=$y lx=$lx ly=$ly"
++            )
++        }
 +        if (act == MotionEvent.ACTION_HOVER_EXIT) {
 +            gazeChannel?.invokeMethod("exit", payload)
 +        } else {
@@ -59,12 +90,12 @@ index f507700..a144052 100644
 +    }
 +
 +    private fun attachViewProbes(view: View) {
-+        view.setOnHoverListener { _, ev ->
-+            forwardGazeEvent("fv_h", ev)
++        view.setOnHoverListener { v, ev ->
++            forwardGazeEvent("fv_h", ev, v)
 +            false
 +        }
-+        view.setOnGenericMotionListener { _, ev ->
-+            forwardGazeEvent("fv_g", ev)
++        view.setOnGenericMotionListener { v, ev ->
++            forwardGazeEvent("fv_g", ev, v)
 +            false
 +        }
 +        if (view is ViewGroup) {
@@ -76,12 +107,12 @@ index f507700..a144052 100644
 +
 +    private fun installGazeProbes() {
 +        val decor = window.decorView
-+        decor.setOnHoverListener { _, ev ->
-+            forwardGazeEvent("decor_h", ev)
++        decor.setOnHoverListener { v, ev ->
++            forwardGazeEvent("decor_h", ev, v)
 +            false
 +        }
-+        decor.setOnGenericMotionListener { _, ev ->
-+            forwardGazeEvent("decor_g", ev)
++        decor.setOnGenericMotionListener { v, ev ->
++            forwardGazeEvent("decor_g", ev, v)
 +            false
 +        }
 +        decor.accessibilityDelegate = object : View.AccessibilityDelegate() {
@@ -105,9 +136,10 @@ index f507700..a144052 100644
 +        }
 +        val origCallback = window.callback
 +        if (origCallback != null) {
++            val decorView = window.decorView
 +            window.callback = object : Window.Callback by origCallback {
 +                override fun dispatchGenericMotionEvent(ev: MotionEvent?): Boolean {
-+                    if (ev != null) forwardGazeEvent("win_g", ev)
++                    if (ev != null) forwardGazeEvent("win_g", ev, decorView)
 +                    return origCallback.dispatchGenericMotionEvent(ev)
 +                }
 +                override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
@@ -116,7 +148,7 @@ index f507700..a144052 100644
 +                        ev.actionMasked == MotionEvent.ACTION_HOVER_EXIT ||
 +                        (ev.pointerCount > 0 && ev.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE))
 +                    ) {
-+                        forwardGazeEvent("win_t", ev)
++                        forwardGazeEvent("win_t", ev, decorView)
 +                    }
 +                    return origCallback.dispatchTouchEvent(ev)
 +                }
@@ -127,71 +159,79 @@ index f507700..a144052 100644
 +        }
 +    }
 +
++    private fun rebuildHoverGrid(content: ViewGroup, width: Int, height: Int) {
++        if (width <= 0 || height <= 0) return
++        if (width == lastGridW && height == lastGridH) return
++        lastGridW = width
++        lastGridH = height
++        for (cell in hoverCells) {
++            content.removeView(cell)
++        }
++        hoverCells.clear()
++        // PICO's HWUI view-tree collector only marks a View RenderNode
++        // as a spatial-hover target when its pixel area is below 614400
++        // (0x96000); larger views lose the hoverable flag and are
++        // skipped by the runtime 2D view hit test. A single full-window
++        // overlay (2560x1600 = 4096000) can therefore never receive
++        // gaze hover, so tile the window with small transparent
++        // hover-target views (640x640 = 409600).
++        val cellSize = 640
++        var top = 0
++        while (top < height) {
++            val cellHeight = minOf(cellSize, height - top)
++            var left = 0
++            while (left < width) {
++                val cellWidth = minOf(cellSize, width - left)
++                val cell = View(this)
++                // SpatialHoverUtils.updateSpatialHover() clears the
++                // hover state unless View.includeForAccessibility()
++                // is true.
++                cell.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
++                cell.setOnClickListener { }
++                // Keep touches falling through to the FlutterView below.
++                cell.isClickable = false
++                cell.isLongClickable = false
++                cell.setOnHoverListener { v, ev ->
++                    forwardGazeEvent(
++                        "node_h",
++                        ev,
++                        v,
++                        v.left.toFloat(),
++                        v.top.toFloat(),
++                    )
++                    false
++                }
++                cell.setBackgroundColor(0x01000000)
++                val lp = FrameLayout.LayoutParams(cellWidth, cellHeight)
++                lp.gravity = Gravity.TOP or Gravity.START
++                lp.leftMargin = left
++                lp.topMargin = top
++                content.addView(cell, lp)
++                hoverCells.add(cell)
++                left += cellWidth
++            }
++            top += cellHeight
++        }
++    }
++
 +    private fun installHoverNode() {
 +        val decor = window.decorView
 +        decor.post {
 +            val content = findViewById<ViewGroup>(android.R.id.content) ?: return@post
-+            val addGrid = {
-+                val width = content.width
-+                val height = content.height
-+                if (width > 0 && height > 0) {
-+                    // PICO's HWUI view-tree collector only marks a View RenderNode
-+                    // as a spatial-hover target when its pixel area is below 614400
-+                    // (0x96000); larger views lose the hoverable flag and are
-+                    // skipped by the runtime 2D view hit test. A single full-window
-+                    // overlay (2560x1600 = 4096000) can therefore never receive
-+                    // gaze hover, so tile the window with small transparent
-+                    // hover-target views (640x640 = 409600).
-+                    val cellSize = 640
-+                    var top = 0
-+                    while (top < height) {
-+                        val cellHeight = minOf(cellSize, height - top)
-+                        var left = 0
-+                        while (left < width) {
-+                            val cellWidth = minOf(cellSize, width - left)
-+                            val cell = View(this)
-+                            // SpatialHoverUtils.updateSpatialHover() clears the
-+                            // hover state unless View.includeForAccessibility()
-+                            // is true.
-+                            cell.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-+                            cell.setOnClickListener { }
-+                            // Keep touches falling through to the FlutterView below.
-+                            cell.isClickable = false
-+                            cell.isLongClickable = false
-+                            cell.setOnHoverListener { _, ev ->
-+                                forwardGazeEvent("node_h", ev)
-+                                false
-+                            }
-+                            cell.setBackgroundColor(0x01000000)
-+                            val lp = FrameLayout.LayoutParams(cellWidth, cellHeight)
-+                            lp.gravity = Gravity.TOP or Gravity.START
-+                            lp.leftMargin = left
-+                            lp.topMargin = top
-+                            content.addView(cell, lp)
-+                            left += cellWidth
-+                        }
-+                        top += cellHeight
++            if (!gridLayoutListenerAdded) {
++                gridLayoutListenerAdded = true
++                content.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
++                    if (v.width > 0 && v.height > 0 && (v.width != lastGridW || v.height != lastGridH)) {
++                        v.post { rebuildHoverGrid(v as ViewGroup, v.width, v.height) }
 +                    }
 +                }
 +            }
-+            if (content.width > 0 && content.height > 0) {
-+                addGrid()
-+            } else {
-+                content.viewTreeObserver.addOnGlobalLayoutListener(
-+                    object : ViewTreeObserver.OnGlobalLayoutListener {
-+                        override fun onGlobalLayout() {
-+                            if (content.width <= 0 || content.height <= 0) return
-+                            content.viewTreeObserver.removeOnGlobalLayoutListener(this)
-+                            addGrid()
-+                        }
-+                    }
-+                )
-+            }
++            rebuildHoverGrid(content, content.width, content.height)
 +        }
 +    }
 +
 +    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
-+        forwardGazeEvent("gen", ev)
++        forwardGazeEvent("gen", ev, window.decorView)
 +        return super.dispatchGenericMotionEvent(ev)
 +    }
 +
@@ -203,7 +243,7 @@ index f507700..a144052 100644
 +            act == MotionEvent.ACTION_HOVER_EXIT ||
 +            tool == MotionEvent.TOOL_TYPE_MOUSE
 +        ) {
-+            forwardGazeEvent("touch", ev)
++            forwardGazeEvent("touch", ev, window.decorView)
 +        }
 +        return super.dispatchTouchEvent(ev)
 +    }
@@ -356,12 +396,13 @@ index 11f9d1e..2c2645e 100644
      );
 diff --git a/lib/common/widgets/vr_global_overlay.dart b/lib/common/widgets/vr_global_overlay.dart
 new file mode 100644
-index 0000000..2f8690f
+index 0000000..f58bf05
 --- /dev/null
 +++ b/lib/common/widgets/vr_global_overlay.dart
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,301 @@
++import 'dart:async';
++
 +import 'package:PiliPlus/utils/vr_settings.dart';
-+import 'package:flutter/gestures.dart';
 +import 'package:flutter/services.dart';
 +import 'package:get/get.dart';
 +import 'package:material_ui/material_ui.dart';
@@ -408,6 +449,7 @@ index 0000000..2f8690f
 +class _VrGlobalOverlayState extends State<VrGlobalOverlay> {
 +  static const MethodChannel _gazeChannel = MethodChannel('pilinavr/gaze');
 +  Offset? _hoverPos;
++  Timer? _exitClearTimer;
 +  String _gazeDiag = 'gaze: none yet';
 +  final Map<String, int> _hits = {};
 +
@@ -415,6 +457,23 @@ index 0000000..2f8690f
 +  void initState() {
 +    super.initState();
 +    _gazeChannel.setMethodCallHandler(_handleGazeCall);
++  }
++
++  @override
++  void dispose() {
++    _exitClearTimer?.cancel();
++    _exitClearTimer = null;
++    _gazeChannel.setMethodCallHandler(null);
++    super.dispose();
++  }
++
++  double _resolveDpr() {
++    var dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 0;
++    if (dpr <= 0) {
++      final views = WidgetsBinding.instance.platformDispatcher.views;
++      if (views.isNotEmpty) dpr = views.first.devicePixelRatio;
++    }
++    return dpr > 0 ? dpr : 1.0;
 +  }
 +
 +  void _recordHit(String tag, String detail) {
@@ -439,19 +498,23 @@ index 0000000..2f8690f
 +        return;
 +      }
 +      if (call.method == 'exit') {
-+        setState(() {
-+          _recordHit(tag, detail);
-+          _hoverPos = null;
-+        });
++        setState(() => _recordHit(tag, detail));
++        if (_hoverPos != null) {
++          _exitClearTimer?.cancel();
++          _exitClearTimer = Timer(const Duration(milliseconds: 80), () {
++            if (!mounted) return;
++            setState(() => _hoverPos = null);
++          });
++        }
 +        return;
 +      }
 +      if (call.method == 'hover' && x != null && y != null) {
-+        final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ??
-+            WidgetsBinding.instance.platformDispatcher.views.first.devicePixelRatio;
++        final dpr = _resolveDpr();
 +        setState(() {
 +          _recordHit(tag, detail);
 +          if (VrSettings.enableHoverHighlight.value &&
-+              (act == 9 || act == 7 || act == 2)) {
++              (act == 9 || act == 7)) {
++            _exitClearTimer?.cancel();
 +            _hoverPos = Offset(x / dpr, y / dpr);
 +          }
 +        });
@@ -459,18 +522,10 @@ index 0000000..2f8690f
 +    } catch (_) {}
 +  }
 +
-+  void _onFlutterHover(PointerHoverEvent event) {
++  void _handlePointerHover(String tag, PointerHoverEvent event) {
++    _exitClearTimer?.cancel();
 +    setState(() {
-+      _recordHit('fl_h', 'kind=${event.kind.name}');
-+      if (VrSettings.enableHoverHighlight.value) {
-+        _hoverPos = event.position;
-+      }
-+    });
-+  }
-+
-+  void _onMouseRegionHover(PointerHoverEvent event) {
-+    setState(() {
-+      _recordHit('mr_h', 'kind=${event.kind.name}');
++      _recordHit(tag, 'kind=${event.kind.name}');
 +      if (VrSettings.enableHoverHighlight.value) {
 +        _hoverPos = event.position;
 +      }
@@ -478,6 +533,7 @@ index 0000000..2f8690f
 +  }
 +
 +  void _clearHover() {
++    _exitClearTimer?.cancel();
 +    if (_hoverPos != null) setState(() => _hoverPos = null);
 +  }
 +
@@ -486,10 +542,10 @@ index 0000000..2f8690f
 +    final colorScheme = Theme.of(context).colorScheme;
 +    return MouseRegion(
 +      opaque: false,
-+      onHover: _onMouseRegionHover,
++      onHover: (e) => _handlePointerHover('mr_h', e),
 +      child: Listener(
 +        behavior: HitTestBehavior.translucent,
-+        onPointerHover: _onFlutterHover,
++        onPointerHover: (e) => _handlePointerHover('fl_h', e),
 +        onPointerDown: (_) => _clearHover(),
 +        child: Stack(
 +          children: [
