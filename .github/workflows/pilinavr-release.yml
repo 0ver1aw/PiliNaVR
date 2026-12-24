@@ -106,11 +106,16 @@ jobs:
             if ! git -C upstream apply --check "$GITHUB_WORKSPACE/$patch"; then
               echo "::error::Patch conflict: $name on upstream tag $TAG"
               TITLE="[Auto-Sync] Patch conflict on $TAG ($name)"
-              if ! gh issue list --repo "${{ github.repository }}" --state open --search "$TITLE" --json number --jq 'length' | grep -q '^[1-9]'; then
-                gh issue create \
-                  --repo "${{ github.repository }}" \
-                  --title "$TITLE" \
-                  --body "自动同步上游 \`Starfallan/PiliNara@${TAG}\` 时，补丁 \`${name}\` 无法应用。\n\n请检查并更新 \`vr/patches/${name}\` 后，手动重新触发 **PiliNaVR Release (Auto-Sync Upstream)** 工作流。"
+              if ISSUE_COUNT=$(gh issue list --repo "${{ github.repository }}" --state open --search "$TITLE" --json number --jq 'length' 2>/dev/null); then
+                if ! echo "$ISSUE_COUNT" | grep -q '^[1-9]'; then
+                  gh issue create \
+                    --repo "${{ github.repository }}" \
+                    --title "$TITLE" \
+                    --body "自动同步上游 \`Starfallan/PiliNara@${TAG}\` 时，补丁 \`${name}\` 无法应用。\n\n请检查并更新 \`vr/patches/${name}\` 后，手动重新触发 **PiliNaVR Release (Auto-Sync Upstream)** 工作流。" \
+                    || echo "::warning::Failed to create patch-conflict issue (Issues may be disabled)."
+                fi
+              else
+                echo "::warning::Skipped patch-conflict issue alert (Issues may be disabled on ${{ github.repository }})."
               fi
               exit 1
             fi
