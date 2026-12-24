@@ -1,15 +1,13 @@
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:PiliPlus/common/widgets/animated_height.dart';
+import 'package:PiliPlus/common/widgets/scaffold/bottom_sheet_layout.dart';
 import 'package:PiliPlus/common/widgets/flutter/popup_menu.dart';
 import 'package:PiliPlus/common/widgets/main_layout.dart';
 import 'package:PiliPlus/common/widgets/vr_global_overlay.dart';
-import 'package:PiliPlus/common/widgets/vr_press_ink.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/vr_settings.dart';
-import 'package:flutter/rendering.dart'
-    show RenderProxyBox, RenderRepaintBoundary;
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -114,22 +112,6 @@ Future<void> _dispatchScroll(
 ) async {
   final context = tester.element(find.byKey(const ValueKey('bodyRoot')));
   notification.dispatch(context);
-}
-
-Future<List<int>> _readPixel(GlobalKey key, int x, int y) async {
-  final boundary =
-      key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-  final image = await boundary.toImage(pixelRatio: 1.0);
-  final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-  final offset = (y * image.width + x) * 4;
-  final pixel = <int>[
-    data!.getUint8(offset),
-    data.getUint8(offset + 1),
-    data.getUint8(offset + 2),
-    data.getUint8(offset + 3),
-  ];
-  image.dispose();
-  return pixel;
 }
 
 class _NonFiniteTransformBox extends SingleChildRenderObjectWidget {
@@ -541,7 +523,7 @@ void main() {
     await tester.pump();
     expect(_syncCalls.last, isEmpty);
 
-    await tester.pump(const Duration(milliseconds: 119));
+    await tester.pump(const Duration(milliseconds: 179));
     await tester.pump();
     expect(_syncCalls.last, isEmpty);
 
@@ -551,7 +533,7 @@ void main() {
     await _disposeOverlay(tester);
   });
 
-  testWidgets('pointer activity during scroll does not rescan early', (
+  testWidgets('held pointer keeps scroll hide empty until up and scroll end', (
     tester,
   ) async {
     await _pumpOverlay(
@@ -581,6 +563,8 @@ void main() {
     final initialTargets = _syncCalls.last;
     expect(initialTargets, hasLength(1));
 
+    final gesture = await tester.startGesture(const Offset(10, 10));
+    await tester.pump();
     await _dispatchScroll(
       tester,
       ScrollStartNotification(
@@ -602,20 +586,30 @@ void main() {
     await tester.pump();
     expect(_syncCalls.last, isEmpty);
 
-    await tester.tapAt(const Offset(10, 10));
-    await tester.pump(const Duration(milliseconds: 100));
-    await _dispatchScroll(
-      tester,
-      ScrollUpdateNotification(
-        metrics: _scrollMetrics(),
-        context: tester.element(find.byKey(const ValueKey('bodyRoot'))),
-        scrollDelta: 8,
-      ),
-    );
-    await tester.pump(const Duration(milliseconds: 100));
+    // Way past both the old 140ms restore and the 600ms periodic rescan.
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump();
     expect(_syncCalls.last, isEmpty);
 
-    await tester.pump(const Duration(milliseconds: 100));
+    // ScrollEnd alone while the pointer stays down must not restore either.
+    await _dispatchScroll(
+      tester,
+      ScrollEndNotification(
+        metrics: _scrollMetrics(),
+        context: tester.element(find.byKey(const ValueKey('bodyRoot'))),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    expect(_syncCalls.last, isEmpty);
+
+    await gesture.up();
+    await tester.pump();
+    expect(_syncCalls.last, isEmpty);
+    await tester.pump(const Duration(milliseconds: 179));
+    await tester.pump();
+    expect(_syncCalls.last, isEmpty);
+    await tester.pump(const Duration(milliseconds: 1));
     await tester.pump();
     expect(_syncCalls.last, initialTargets);
     await _disposeOverlay(tester);
@@ -654,6 +648,9 @@ void main() {
     expect(_syncCalls.last, isEmpty);
 
     VrSettings.enableHoverHighlight.value = true;
+    await tester.pump();
+    // Non-empty IPC keeps its >=120ms cadence after the empty clear.
+    await tester.pump(const Duration(milliseconds: 120));
     await tester.pump();
     expect(_syncCalls.last, initialTargets);
 
@@ -1018,6 +1015,8 @@ void main() {
     expect(_syncCalls.last, isEmpty);
     VrSettings.enableHoverHighlight.value = true;
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump();
     expect(_syncCalls.last.single['l'], 80);
 
     tab.value = 1;
@@ -1172,88 +1171,6 @@ void main() {
     expect(targets.single['w'], greaterThanOrEqualTo(64));
     expect(targets.single['r'], greaterThan(0));
     await _disposeOverlay(tester);
-  });
-
-  testWidgets('pressed InkWell tints on first frame and stays held', (
-    tester,
-  ) async {
-    final boundaryKey = GlobalKey();
-    final inkKey = GlobalKey();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(
-          useMaterial3: true,
-          splashFactory: VrPressInk.splashFactory,
-          splashColor: const Color.fromRGBO(0, 0, 255, 0.20),
-          highlightColor: Colors.transparent,
-          hoverColor: Colors.transparent,
-          focusColor: Colors.transparent,
-        ),
-        home: Scaffold(
-          body: Center(
-            child: RepaintBoundary(
-              key: boundaryKey,
-              child: SizedBox(
-                width: 300,
-                height: 120,
-                child: Material(
-                  color: Colors.white,
-                  child: Stack(
-                    children: [
-                      Positioned(
-                        left: 90,
-                        top: 30,
-                        width: 120,
-                        height: 60,
-                        child: InkWell(
-                          key: inkKey,
-                          onTap: () {},
-                          child: const SizedBox.expand(),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pump();
-    final rest = (await tester.runAsync(
-      () => _readPixel(boundaryKey, 150, 60),
-    ))!;
-    expect(rest.sublist(0, 3), everyElement(255));
-
-    final gesture = await tester.startGesture(
-      tester.getCenter(find.byKey(inkKey)),
-    );
-    await tester.pump();
-    final first = (await tester.runAsync(
-      () => _readPixel(boundaryKey, 150, 60),
-    ))!;
-    expect(first[0], lessThan(240));
-    expect(first[2], greaterThanOrEqualTo(250));
-
-    await tester.pump(const Duration(milliseconds: 500));
-    final held = (await tester.runAsync(
-      () => _readPixel(boundaryKey, 150, 60),
-    ))!;
-    expect(held[0], closeTo(first[0], 2));
-    expect(held[2], closeTo(first[2], 2));
-    final outside = (await tester.runAsync(
-      () => _readPixel(boundaryKey, 30, 60),
-    ))!;
-    expect(outside.sublist(0, 3), everyElement(255));
-
-    await gesture.up();
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
-    final released = (await tester.runAsync(
-      () => _readPixel(boundaryKey, 150, 60),
-    ))!;
-    expect(released.sublist(0, 3), everyElement(255));
   });
 
   testWidgets('reverse animating route does not report stale controls', (
@@ -1545,6 +1462,254 @@ void main() {
     expect(pill['r'], pill['h']! ~/ 2);
     expect(pill['r'], greaterThan(16));
     await _disposeOverlay(tester);
+  });
+  testWidgets('visible bottom sheet occludes body only inside its scaffold', (
+    tester,
+  ) async {
+    await _pumpOverlay(
+      tester,
+      body: Material(
+        child: Row(
+          children: [
+            SizedBox(
+              width: 200,
+              height: 1920,
+              child: Stack(
+                children: [
+                  Positioned(
+                    left: 20,
+                    top: 1600,
+                    child: InkWell(
+                      key: const ValueKey('playerBtn'),
+                      onTap: () {},
+                      child: const SizedBox(width: 140, height: 100),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: BottomSheetLayout(
+                body: Stack(
+                  children: [
+                    Positioned(
+                      left: 100,
+                      top: 100,
+                      child: InkWell(
+                        key: const ValueKey('topBtn'),
+                        onTap: () {},
+                        child: const SizedBox(width: 200, height: 100),
+                      ),
+                    ),
+                    Positioned(
+                      left: 100,
+                      top: 1350,
+                      child: InkWell(
+                        key: const ValueKey('partialBtn'),
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: () {},
+                        child: const SizedBox(width: 200, height: 300),
+                      ),
+                    ),
+                    Positioned(
+                      left: 100,
+                      top: 1650,
+                      child: InkWell(
+                        key: const ValueKey('coveredBtn'),
+                        onTap: () {},
+                        child: const SizedBox(width: 200, height: 100),
+                      ),
+                    ),
+                  ],
+                ),
+                bottomSheet: SizedBox(
+                  height: 400,
+                  child: Material(
+                    color: Colors.white,
+                    child: Align(
+                      alignment: Alignment.topLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 100, top: 40),
+                        child: InkWell(
+                          key: const ValueKey('sheetBtn'),
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () {},
+                          child: const SizedBox(width: 200, height: 100),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    await _pumpInitialScan(tester);
+    expect(_syncCalls, isNotEmpty);
+    final targets = _syncCalls.last;
+
+    Map<String, int> expectTarget(String key) {
+      final topLeft = tester.getTopLeft(find.byKey(ValueKey(key)));
+      final size = tester.getSize(find.byKey(ValueKey(key)));
+      return <String, int>{
+        'l': (topLeft.dx * 2).round(),
+        't': (topLeft.dy * 2).round(),
+        'w': (size.width * 2).round(),
+        'h': (size.height * 2).round(),
+      };
+    }
+
+    bool hasRect(String key) {
+      final expected = expectTarget(key);
+      return targets.any(
+        (t) =>
+            t['l'] == expected['l'] &&
+            t['t'] == expected['t'] &&
+            t['w'] == expected['w'] &&
+            t['h'] == expected['h'],
+      );
+    }
+
+    // Left sibling player controls are outside this BottomSheetLayout.
+    expect(hasRect('playerBtn'), isTrue);
+    // Top body control has no overlap with the sheet.
+    expect(hasRect('topBtn'), isTrue);
+    // Body control fully under the sheet is dropped.
+    expect(hasRect('coveredBtn'), isFalse);
+    // Sheet controls stay collectable.
+    expect(hasRect('sheetBtn'), isTrue);
+
+    // Partially covered body control keeps only its upper, unobscured part.
+    final partialTopLeft = tester.getTopLeft(
+      find.byKey(const ValueKey('partialBtn')),
+    );
+    final sheetTop = tester.getTopLeft(
+      find.byKey(const ValueKey('sheetBtn')),
+    );
+    // Sheet top in logical coordinates: layout top + (1920 - 400).
+    const sheetRectTop = 1520.0;
+    expect(sheetTop.dy, greaterThan(1520));
+    final partial = targets.singleWhere(
+      (t) => t['l'] == (partialTopLeft.dx * 2).round() && t['h'] == 340,
+    );
+    expect(partial['t'], (partialTopLeft.dy * 2).round());
+    expect(partial['w'], 400);
+    expect((partial['t']! + partial['h']!), (sheetRectTop * 2).round());
+    expect(targets, hasLength(4));
+    await _disposeOverlay(tester);
+  });
+
+  testWidgets('hidden bottom sheet neither clips body nor collects targets', (
+    tester,
+  ) async {
+    await _pumpOverlay(
+      tester,
+      body: Material(
+        child: BottomSheetLayout(
+          body: Stack(
+            children: [
+              Positioned(
+                left: 100,
+                top: 1600,
+                child: InkWell(
+                  key: const ValueKey('bodyBtn'),
+                  onTap: () {},
+                  child: const SizedBox(width: 200, height: 100),
+                ),
+              ),
+            ],
+          ),
+          bottomSheet: IgnorePointer(
+            ignoring: true,
+            child: SizedBox(
+              height: 400,
+              child: Material(
+                child: InkWell(
+                  key: const ValueKey('hiddenSheetBtn'),
+                  onTap: () {},
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await _pumpInitialScan(tester);
+    expect(_syncCalls, isNotEmpty);
+    final targets = _syncCalls.last;
+    expect(targets, hasLength(1));
+    final topLeft = tester.getTopLeft(
+      find.byKey(const ValueKey('bodyBtn')),
+    );
+    expect(targets.single['l'], (topLeft.dx * 2).round());
+    expect(targets.single['t'], (topLeft.dy * 2).round());
+    expect(targets.single['h'], 200);
+    await _disposeOverlay(tester);
+  });
+
+  testWidgets('VrExcludeHover skips subtree targets but keeps tap callback', (
+    tester,
+  ) async {
+    var retryTaps = 0;
+    await _pumpOverlay(
+      tester,
+      body: Material(
+        child: Stack(
+          children: [
+            Positioned(
+              left: 40,
+              top: 60,
+              child: VrExcludeHover(
+                child: GestureDetector(
+                  key: const ValueKey('retry'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => retryTaps++,
+                  child: const SizedBox(width: 200, height: 100),
+                ),
+              ),
+            ),
+            Positioned(
+              left: 40,
+              top: 300,
+              child: InkWell(
+                key: const ValueKey('normalBtn'),
+                onTap: () {},
+                child: const SizedBox(width: 200, height: 100),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    await _pumpInitialScan(tester);
+    expect(_syncCalls, isNotEmpty);
+    final targets = _syncCalls.last;
+    expect(targets, hasLength(1));
+    final topLeft = tester.getTopLeft(
+      find.byKey(const ValueKey('normalBtn')),
+    );
+    expect(targets.single['l'], (topLeft.dx * 2).round());
+    expect(targets.single['t'], (topLeft.dy * 2).round());
+
+    await tester.tap(find.byKey(const ValueKey('retry')));
+    await tester.pump();
+    expect(retryTaps, 1);
+    await _disposeOverlay(tester);
+  });
+
+  test('controlHideSeconds defaults to 6 and clamps to 3..15', () async {
+    expect(VrSettings.controlHideSeconds.value, 6.0);
+    await VrSettings.setControlHideSeconds(1.0);
+    expect(VrSettings.controlHideSeconds.value, 3.0);
+    await VrSettings.setControlHideSeconds(99.0);
+    expect(VrSettings.controlHideSeconds.value, 15.0);
+    await VrSettings.setControlHideSeconds(8.0);
+    expect(VrSettings.controlHideSeconds.value, 8.0);
+    await VrSettings.setControlHideSeconds(6.0);
+    expect(VrSettings.controlHideSeconds.value, 6.0);
   });
 }
 

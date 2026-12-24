@@ -1,5 +1,5 @@
 diff --git a/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt b/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt
-index f507700..a2568d2 100644
+index f507700cd..a2568d270 100644
 --- a/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt
 +++ b/android/app/src/main/kotlin/com/example/pilinara/MainActivity.kt
 @@ -1,25 +1,233 @@
@@ -255,7 +255,7 @@ index f507700..a2568d2 100644
 +    }
  }
 diff --git a/lib/common/style.dart b/lib/common/style.dart
-index 5e9889f..d087581 100644
+index 5e9889f27..d087581e7 100644
 --- a/lib/common/style.dart
 +++ b/lib/common/style.dart
 @@ -16,7 +16,7 @@ abstract final class Style {
@@ -268,7 +268,7 @@ index 5e9889f..d087581 100644
    static const placeHolder = '\uFFFC';
  }
 diff --git a/lib/common/widgets/flutter/popup_menu.dart b/lib/common/widgets/flutter/popup_menu.dart
-index 868fe6c..d661939 100644
+index 868fe6cb2..d66193997 100644
 --- a/lib/common/widgets/flutter/popup_menu.dart
 +++ b/lib/common/widgets/flutter/popup_menu.dart
 @@ -105,6 +105,10 @@ List<PopupMenuEntry<T>> _wrapPopupMenuItems<T>(
@@ -301,7 +301,7 @@ index 868fe6c..d661939 100644
                result = InkWell(
                  onTap: onPressed,
 diff --git a/lib/common/widgets/video_card/video_card_h.dart b/lib/common/widgets/video_card/video_card_h.dart
-index 46a9625..03aaee0 100644
+index 46a96250b..03aaee04b 100644
 --- a/lib/common/widgets/video_card/video_card_h.dart
 +++ b/lib/common/widgets/video_card/video_card_h.dart
 @@ -15,13 +15,14 @@ import 'package:PiliPlus/utils/global_data.dart';
@@ -335,7 +335,7 @@ index 46a9625..03aaee0 100644
                onRemove: onRemove,
              ),
 diff --git a/lib/common/widgets/video_card/video_card_v.dart b/lib/common/widgets/video_card/video_card_v.dart
-index 11f9d1e..2c2645e 100644
+index 11f9d1e63..2c2645ef1 100644
 --- a/lib/common/widgets/video_card/video_card_v.dart
 +++ b/lib/common/widgets/video_card/video_card_v.dart
 @@ -17,6 +17,8 @@ import 'package:PiliPlus/utils/page_utils.dart';
@@ -432,10 +432,10 @@ index 11f9d1e..2c2645e 100644
      );
 diff --git a/lib/common/widgets/vr_global_overlay.dart b/lib/common/widgets/vr_global_overlay.dart
 new file mode 100644
-index 0000000..71d2c87
+index 000000000..a2bf65cd1
 --- /dev/null
 +++ b/lib/common/widgets/vr_global_overlay.dart
-@@ -0,0 +1,956 @@
+@@ -0,0 +1,1229 @@
 +import 'dart:async';
 +
 +import 'package:PiliPlus/common/widgets/animated_height.dart'
@@ -444,6 +444,7 @@ index 0000000..71d2c87
 +    show RenderAnimatedMultiHeight;
 +import 'package:PiliPlus/common/widgets/floating_navigation_bar.dart'
 +    show FloatingNavigationBar;
++import 'package:PiliPlus/common/widgets/scaffold/bottom_sheet_layout.dart';
 +import 'package:PiliPlus/utils/vr_settings.dart';
 +import 'package:flutter/rendering.dart'
 +    show
@@ -497,6 +498,17 @@ index 0000000..71d2c87
 +  State<VrGlobalOverlay> createState() => _VrGlobalOverlayState();
 +}
 +
++/// Keeps [child] interactive while hiding it and its subtree from VR hover
++/// target collection (for example, a transient retry overlay).
++class VrExcludeHover extends StatelessWidget {
++  const VrExcludeHover({super.key, required this.child});
++
++  final Widget child;
++
++  @override
++  Widget build(BuildContext context) => child;
++}
++
 +class _VrGlobalOverlayState extends State<VrGlobalOverlay>
 +    with WidgetsBindingObserver {
 +  static const MethodChannel _hoverChannel = MethodChannel('pilinavr/hover');
@@ -505,6 +517,9 @@ index 0000000..71d2c87
 +  static const int _maxPhysicalArea = 600000;
 +  static const int _maxTargets = 64;
 +  static const int _dedupTolerancePx = 2;
++  static const Duration _nonEmptySendInterval = Duration(milliseconds: 120);
++  static const Duration _scrollRestoreDebounce = Duration(milliseconds: 180);
++  static const Duration _scrollRestoreFallback = Duration(milliseconds: 2500);
 +
 +  final GlobalKey _rootKey = GlobalKey();
 +  final Set<Timer> _timers = <Timer>{};
@@ -512,8 +527,12 @@ index 0000000..71d2c87
 +  Timer? _debounceTimer;
 +  Timer? _scrollIdleTimer;
 +  Timer? _periodicTimer;
++  Timer? _throttleTimer;
++  List<Map<String, int>>? _pendingNonEmptyTargets;
++  final Set<int> _activePointers = <int>{};
 +  String? _lastSignature;
 +  bool _isScrolling = false;
++  bool _scrollEnded = false;
 +  bool _disposed = false;
 +  double _scrollDragAccum = 0.0;
 +
@@ -555,6 +574,9 @@ index 0000000..71d2c87
 +    _debounceTimer = null;
 +    _scrollIdleTimer?.cancel();
 +    _scrollIdleTimer = null;
++    _throttleTimer?.cancel();
++    _throttleTimer = null;
++    _pendingNonEmptyTargets = null;
 +    _periodicTimer?.cancel();
 +    _periodicTimer = null;
 +    for (final timer in _timers) {
@@ -586,6 +608,12 @@ index 0000000..71d2c87
 +    if (!_hoverEnabled) {
 +      _cancelScanTimers();
 +      _sendEmptyNow();
++    } else if (_isScrolling && _activePointers.isEmpty) {
++      if (_scrollEnded) {
++        _scheduleScrollRestore();
++      } else {
++        _armScrollFallback();
++      }
 +    } else {
 +      _scanAndSync();
 +    }
@@ -619,13 +647,34 @@ index 0000000..71d2c87
 +    unawaited(_sendTargets(const <Map<String, int>>[]));
 +  }
 +
++  String _signatureOf(List<Map<String, int>> targets) => targets
++      .map((t) => '${t['l']},${t['t']},${t['w']},${t['h']},${t['r']}')
++      .join(';');
++
 +  Future<void> _sendTargets(List<Map<String, int>> targets) async {
 +    if (_disposed) return;
-+    final signature = targets
-+        .map((t) => '${t['l']},${t['t']},${t['w']},${t['h']},${t['r']}')
-+        .join(';');
++    final signature = _signatureOf(targets);
++    if (targets.isNotEmpty && _throttleTimer != null) {
++      _pendingNonEmptyTargets = signature == _lastSignature ? null : targets;
++      return;
++    }
++    if (targets.isEmpty) {
++      _pendingNonEmptyTargets = null;
++    }
++    await _sendTargetsNow(targets, signature);
++  }
++
++  Future<void> _sendTargetsNow(
++    List<Map<String, int>> targets,
++    String signature,
++  ) async {
++    if (_disposed) return;
 +    if (signature == _lastSignature) return;
 +    _lastSignature = signature;
++    if (targets.isNotEmpty) {
++      _throttleTimer?.cancel();
++      _throttleTimer = Timer(_nonEmptySendInterval, _onThrottleElapsed);
++    }
 +    try {
 +      await _hoverChannel.invokeMethod<void>('syncTargets', targets);
 +    } on MissingPluginException {
@@ -636,9 +685,25 @@ index 0000000..71d2c87
 +    }
 +  }
 +
++  void _onThrottleElapsed() {
++    _throttleTimer = null;
++    if (!mounted || _disposed) return;
++    final pending = _pendingNonEmptyTargets;
++    _pendingNonEmptyTargets = null;
++    if (pending == null || pending.isEmpty) return;
++    final signature = _signatureOf(pending);
++    if (signature == _lastSignature) return;
++    unawaited(_sendTargetsNow(pending, signature));
++  }
++
 +  bool _onScrollNotification(ScrollNotification notification) {
 +    if (notification is ScrollStartNotification) {
 +      _scrollDragAccum = 0.0;
++      if (_isScrolling) {
++        _scrollIdleTimer?.cancel();
++        _scrollIdleTimer = null;
++        _scrollEnded = false;
++      }
 +    } else if (notification is ScrollUpdateNotification) {
 +      final delta = notification.scrollDelta;
 +      if (delta != null && delta != 0) {
@@ -650,10 +715,12 @@ index 0000000..71d2c87
 +      }
 +    } else if (notification is ScrollEndNotification) {
 +      _scrollDragAccum = 0.0;
-+      _isScrolling = false;
++      _scrollEnded = true;
 +      _scrollIdleTimer?.cancel();
 +      _scrollIdleTimer = null;
-+      _scheduleDebouncedScan(const Duration(milliseconds: 120));
++      if (_activePointers.isEmpty) {
++        _scheduleScrollRestore();
++      }
 +    }
 +    return false;
 +  }
@@ -666,14 +733,45 @@ index 0000000..71d2c87
 +
 +  void _hideForScroll() {
 +    _isScrolling = true;
++    _scrollEnded = false;
 +    _sendEmptyNow();
 +    _debounceTimer?.cancel();
 +    _debounceTimer = null;
 +    _scrollIdleTimer?.cancel();
-+    _scrollIdleTimer = Timer(const Duration(milliseconds: 140), () {
++    _scrollIdleTimer = null;
++    if (_activePointers.isEmpty) {
++      _armScrollFallback();
++    }
++  }
++
++  /// Long fallback for a lost ScrollEnd paired with a finished touch.
++  void _armScrollFallback() {
++    if (!_isScrolling || _activePointers.isNotEmpty) return;
++    _scrollIdleTimer?.cancel();
++    _scrollIdleTimer = Timer(_scrollRestoreFallback, () {
 +      _scrollIdleTimer = null;
 +      if (!mounted || _disposed) return;
++      if (!_isScrolling || _activePointers.isNotEmpty) return;
 +      _isScrolling = false;
++      _scrollEnded = false;
++      _scanAndSync();
++    });
++  }
++
++  /// Restores scanning only after the scroll ended and every pointer lifted.
++  void _scheduleScrollRestore() {
++    if (_activePointers.isNotEmpty) return;
++    if (!_isScrolling) {
++      _scheduleDebouncedScan(_scrollRestoreDebounce);
++      return;
++    }
++    _scrollIdleTimer?.cancel();
++    _scrollIdleTimer = Timer(_scrollRestoreDebounce, () {
++      _scrollIdleTimer = null;
++      if (!mounted || _disposed) return;
++      if (_activePointers.isNotEmpty || !_isScrolling) return;
++      _isScrolling = false;
++      _scrollEnded = false;
 +      _scanAndSync();
 +    });
 +  }
@@ -685,6 +783,27 @@ index 0000000..71d2c87
 +      if (!mounted || _disposed) return;
 +      _scanAndSync();
 +    });
++  }
++
++  void _onPointerDown(PointerDownEvent event) {
++    _activePointers.add(event.pointer);
++    if (_isScrolling) {
++      _scrollIdleTimer?.cancel();
++      _scrollIdleTimer = null;
++    }
++    _onPointerActivity(event);
++  }
++
++  void _onPointerEnd(PointerEvent event) {
++    _activePointers.remove(event.pointer);
++    if (_isScrolling && _activePointers.isEmpty) {
++      if (_scrollEnded) {
++        _scheduleScrollRestore();
++      } else {
++        _armScrollFallback();
++      }
++    }
++    _onPointerActivity(event);
 +  }
 +
 +  void _onPointerActivity(PointerEvent event) {
@@ -727,8 +846,9 @@ index 0000000..71d2c87
 +  Widget build(BuildContext context) {
 +    return Listener(
 +      behavior: HitTestBehavior.translucent,
-+      onPointerUp: _onPointerActivity,
-+      onPointerCancel: _onPointerActivity,
++      onPointerDown: _onPointerDown,
++      onPointerUp: _onPointerEnd,
++      onPointerCancel: _onPointerEnd,
 +      child: Stack(
 +        key: _rootKey,
 +        children: [
@@ -775,7 +895,8 @@ index 0000000..71d2c87
 +  static const double _defaultLogicalRadius = 8.0;
 +  static const int _layerContent = 0;
 +  static const int _layerBottomNav = 1;
-+  static const int _layerBackPill = 2;
++  static const int _layerBottomSheet = 2;
++  static const int _layerBackPill = 3;
 +
 +  _HoverCollector({
 +    required this.rootBox,
@@ -1121,6 +1242,117 @@ index 0000000..71d2c87
 +      ..addAll(kept);
 +  }
 +
++  Rect? _visibleBottomSheetRect(
++    Element sheetElement,
++    Element layoutElement,
++    Rect clipRect,
++  ) {
++    final renderObject = sheetElement.findRenderObject();
++    if (renderObject is RenderOffstage && renderObject.offstage) return null;
++    if (renderObject is RenderIgnorePointer && renderObject.ignoring) {
++      return null;
++    }
++    if (renderObject is RenderOpacity && renderObject.opacity <= 0.01) {
++      return null;
++    }
++    if (renderObject is RenderAnimatedOpacity &&
++        renderObject.opacity.value <= 0.01) {
++      return null;
++    }
++    final rawRect = _boxRect(renderObject);
++    if (rawRect == null) return null;
++    var visibleRect = rawRect.intersect(clipRect);
++    final layoutRect = _boxRect(layoutElement.findRenderObject());
++    if (layoutRect != null) {
++      visibleRect = visibleRect.intersect(layoutRect);
++    }
++    if (!visibleRect.isFinite ||
++        visibleRect.width <= 0.01 ||
++        visibleRect.height <= 0.01) {
++      return null;
++    }
++    return visibleRect;
++  }
++
++  void _clipBodyCandidatesAgainstSheet(int start, Rect sheetRect) {
++    if (start >= _candidates.length) return;
++    final sheetLeft = (sheetRect.left * dpr).floor();
++    final sheetTop = (sheetRect.top * dpr).floor();
++    final sheetRight = (sheetRect.right * dpr).ceil();
++    final sheetBottom = (sheetRect.bottom * dpr).ceil();
++    final kept = <_HoverCandidate>[];
++    for (var i = 0; i < _candidates.length; i++) {
++      final candidate = _candidates[i];
++      if (i < start || candidate.layer > _layerBottomSheet) {
++        kept.add(candidate);
++        continue;
++      }
++      final left = candidate.l;
++      final top = candidate.t;
++      final right = candidate.l + candidate.w;
++      final bottom = candidate.t + candidate.h;
++      if (right <= sheetLeft ||
++          left >= sheetRight ||
++          bottom <= sheetTop ||
++          top >= sheetBottom) {
++        kept.add(candidate);
++        continue;
++      }
++      // Keep the largest remaining axis-aligned fragment outside the sheet.
++      var bestLeft = 0;
++      var bestTop = 0;
++      var bestRight = 0;
++      var bestBottom = 0;
++      var bestArea = 0;
++      void consider(int l, int t, int r, int b) {
++        if (r <= l || b <= t) return;
++        final area = (r - l) * (b - t);
++        if (area > bestArea) {
++          bestLeft = l;
++          bestTop = t;
++          bestRight = r;
++          bestBottom = b;
++          bestArea = area;
++        }
++      }
++
++      consider(left, top, right, sheetTop);
++      consider(left, sheetBottom, right, bottom);
++      final overlapTop = top > sheetTop ? top : sheetTop;
++      final overlapBottom = bottom < sheetBottom ? bottom : sheetBottom;
++      consider(left, overlapTop, sheetLeft, overlapBottom);
++      consider(sheetRight, overlapTop, right, overlapBottom);
++      if (bestArea <= 0) continue;
++      final newWidth = bestRight - bestLeft;
++      final newHeight = bestBottom - bestTop;
++      final widthLogical = newWidth / dpr;
++      final heightLogical = newHeight / dpr;
++      if (widthLogical < _minClippedLogicalSize ||
++          heightLogical < _minClippedLogicalSize ||
++          widthLogical < minLogicalSize ||
++          heightLogical < minLogicalSize) {
++        continue;
++      }
++      final minSide = newWidth < newHeight ? newWidth : newHeight;
++      final maxRadius = minSide ~/ 2;
++      final newRadius = candidate.r > maxRadius ? maxRadius : candidate.r;
++      kept.add(
++        _HoverCandidate(
++          l: bestLeft,
++          t: bestTop,
++          w: newWidth,
++          h: newHeight,
++          r: newRadius,
++          depth: candidate.depth,
++          layer: candidate.layer,
++        ),
++      );
++    }
++    _candidates
++      ..clear()
++      ..addAll(kept);
++  }
++
 +  /// Returns whether the subtree contains a collected InkResponse target.
 +  bool visit(
 +    Element element,
@@ -1130,6 +1362,7 @@ index 0000000..71d2c87
 +    int layer = 0,
 +  ]) {
 +    final widget = element.widget;
++    if (widget is VrExcludeHover) return false;
 +    if (widget is Offstage && widget.offstage) return false;
 +    if (widget is Visibility && !widget.visible) return false;
 +    if (widget is IgnorePointer && widget.ignoring) return false;
@@ -1183,6 +1416,46 @@ index 0000000..71d2c87
 +      if (effectiveClip.width <= 0 || effectiveClip.height <= 0) return false;
 +    }
 +
++    if (widget is BottomSheetLayout && widget.bottomSheet != null) {
++      Element? sheetElement;
++      Element? bodyElement;
++      element.visitChildren((child) {
++        if (identical(child.widget, widget.bottomSheet)) {
++          sheetElement = child;
++        } else {
++          bodyElement = child;
++        }
++      });
++      if (sheetElement != null && bodyElement != null) {
++        final sheetRect = _visibleBottomSheetRect(
++          sheetElement!,
++          element,
++          effectiveClip,
++        );
++        if (sheetRect != null) {
++          // Collect the sheet above the body, then trim only the body
++          // subtree's candidates so sibling scaffolds stay untouched.
++          final sheetHasInk = visit(
++            sheetElement!,
++            sheetRect,
++            inkDepth,
++            depth + 1,
++            _layerBottomSheet,
++          );
++          final bodyStart = _candidates.length;
++          final bodyHasInk = visit(
++            bodyElement!,
++            effectiveClip,
++            inkDepth,
++            depth + 1,
++            layer,
++          );
++          _clipBodyCandidatesAgainstSheet(bodyStart, sheetRect);
++          return sheetHasInk || bodyHasInk;
++        }
++      }
++    }
++
 +    final isBottomNav =
 +        widget is NavigationBar ||
 +        widget is BottomNavigationBar ||
@@ -1190,7 +1463,7 @@ index 0000000..71d2c87
 +    final childLayer = widget is _VrBackPillOverlay
 +        ? _layerBackPill
 +        : isBottomNav
-+        ? _layerBottomNav
++        ? (layer > _layerBottomNav ? layer : _layerBottomNav)
 +        : layer;
 +    if (isBottomNav) _recordBottomNavRect(element, effectiveClip);
 +
@@ -1392,130 +1665,8 @@ index 0000000..71d2c87
 +    });
 +  }
 +}
-diff --git a/lib/common/widgets/vr_press_ink.dart b/lib/common/widgets/vr_press_ink.dart
-new file mode 100644
-index 0000000..fd74020
---- /dev/null
-+++ b/lib/common/widgets/vr_press_ink.dart
-@@ -0,0 +1,116 @@
-+import 'package:material_ui/material_ui.dart';
-+
-+/// A pressed ink tint that is fully visible on the first frame and stays at
-+/// full strength for as long as the pointer is held down.
-+///
-+/// Flutter's built-in splashes fade in over 150-220 ms. Under PICO gaze input
-+/// the system highlight withdraws as soon as ACTION_DOWN arrives, so that fade
-+/// leaves a visible gap before Flutter's own pressed state becomes noticeable.
-+/// This feature paints immediately and only fades after confirm/cancel.
-+class VrPressInk extends InteractiveInkFeature {
-+  VrPressInk({
-+    required super.controller,
-+    required super.referenceBox,
-+    required super.color,
-+    required Offset position,
-+    required this.textDirection,
-+    this.rectCallback,
-+    BorderRadius? borderRadius,
-+    ShapeBorder? customBorder,
-+    super.onRemoved,
-+  }) : _borderRadius = borderRadius ?? BorderRadius.zero,
-+       _alpha = AnimationController(
-+         vsync: controller.vsync,
-+         duration: const Duration(milliseconds: 140),
-+         value: 1.0,
-+       ) {
-+    super.customBorder = customBorder;
-+    _alpha.addListener(controller.markNeedsPaint);
-+    _alpha.addStatusListener((status) {
-+      if (status == AnimationStatus.dismissed) dispose();
-+    });
-+    controller.addInkFeature(this);
-+  }
-+
-+  static const InteractiveInkFeatureFactory splashFactory =
-+      _VrPressInkFactory();
-+
-+  final TextDirection textDirection;
-+  final RectCallback? rectCallback;
-+  final BorderRadius _borderRadius;
-+  final AnimationController _alpha;
-+
-+  @override
-+  void confirm() => _fadeOut();
-+
-+  @override
-+  void cancel() => _fadeOut();
-+
-+  void _fadeOut() {
-+    if (_alpha.isAnimating) return;
-+    _alpha.reverse();
-+  }
-+
-+  @override
-+  void paintFeature(Canvas canvas, Matrix4 transform) {
-+    final opacity = _alpha.value;
-+    if (opacity <= 0 || color.a <= 0) return;
-+    final rect = rectCallback?.call() ?? Offset.zero & referenceBox.size;
-+    if (rect.isEmpty) return;
-+    final paint = Paint()..color = color.withValues(alpha: color.a * opacity);
-+    final originOffset = MatrixUtils.getAsTranslation(transform);
-+    canvas.save();
-+    if (originOffset == null) {
-+      canvas.transform(transform.storage);
-+    } else {
-+      canvas.translate(originOffset.dx, originOffset.dy);
-+    }
-+    if (customBorder != null) {
-+      canvas.clipPath(
-+        customBorder!.getOuterPath(rect, textDirection: textDirection),
-+      );
-+    } else if (_borderRadius != BorderRadius.zero) {
-+      canvas.clipRRect(_borderRadius.toRRect(rect));
-+    }
-+    canvas
-+      ..drawRect(rect, paint)
-+      ..restore();
-+  }
-+
-+  @override
-+  void dispose() {
-+    _alpha.dispose();
-+    super.dispose();
-+  }
-+}
-+
-+class _VrPressInkFactory extends InteractiveInkFeatureFactory {
-+  const _VrPressInkFactory();
-+
-+  @override
-+  InteractiveInkFeature create({
-+    required MaterialInkController controller,
-+    required RenderBox referenceBox,
-+    required Offset position,
-+    required Color color,
-+    required TextDirection textDirection,
-+    bool containedInkWell = false,
-+    RectCallback? rectCallback,
-+    BorderRadius? borderRadius,
-+    ShapeBorder? customBorder,
-+    double? radius,
-+    VoidCallback? onRemoved,
-+  }) {
-+    return VrPressInk(
-+      controller: controller,
-+      referenceBox: referenceBox,
-+      color: color,
-+      position: position,
-+      textDirection: textDirection,
-+      rectCallback: rectCallback,
-+      borderRadius: borderRadius,
-+      customBorder: customBorder,
-+      onRemoved: onRemoved,
-+    );
-+  }
-+}
 diff --git a/lib/main.dart b/lib/main.dart
-index 544fe77..6f5be8d 100644
+index 544fe775e..6f5be8d62 100644
 --- a/lib/main.dart
 +++ b/lib/main.dart
 @@ -3,6 +3,7 @@ import 'dart:io';
@@ -1544,7 +1695,7 @@ index 544fe77..6f5be8d 100644
    }
  
 diff --git a/lib/models/common/setting_type.dart b/lib/models/common/setting_type.dart
-index 22174c0..fba622e 100644
+index 22174c095..fba622ee0 100644
 --- a/lib/models/common/setting_type.dart
 +++ b/lib/models/common/setting_type.dart
 @@ -19,6 +19,7 @@ enum SettingType {
@@ -1564,7 +1715,7 @@ index 22174c0..fba622e 100644
    };
  }
 diff --git a/lib/pages/dynamics/widgets/action_panel.dart b/lib/pages/dynamics/widgets/action_panel.dart
-index b66d9aa..52fc5d5 100644
+index b66d9aab7..52fc5d501 100644
 --- a/lib/pages/dynamics/widgets/action_panel.dart
 +++ b/lib/pages/dynamics/widgets/action_panel.dart
 @@ -1,9 +1,11 @@
@@ -1607,7 +1758,7 @@ index b66d9aa..52fc5d5 100644
      );
    }
 diff --git a/lib/pages/dynamics/widgets/author_panel.dart b/lib/pages/dynamics/widgets/author_panel.dart
-index c85faa0..c18f771 100644
+index c85faa0a7..c18f771ec 100644
 --- a/lib/pages/dynamics/widgets/author_panel.dart
 +++ b/lib/pages/dynamics/widgets/author_panel.dart
 @@ -27,6 +27,7 @@ import 'package:PiliPlus/utils/image_utils.dart';
@@ -1641,7 +1792,7 @@ index c85faa0..c18f771 100644
            );
      final moduleTagText = !isDetail ? item.modules.moduleTag?.text : null;
 diff --git a/lib/pages/later/widgets/video_card_h_later.dart b/lib/pages/later/widgets/video_card_h_later.dart
-index 65d57de..eac5e90 100644
+index 65d57dedb..eac5e9010 100644
 --- a/lib/pages/later/widgets/video_card_h_later.dart
 +++ b/lib/pages/later/widgets/video_card_h_later.dart
 @@ -165,11 +165,13 @@ class VideoCardHLater extends StatelessWidget {
@@ -1661,7 +1812,7 @@ index 65d57de..eac5e90 100644
                iconColor: theme.colorScheme.outline,
              ),
 diff --git a/lib/pages/live_room/view.dart b/lib/pages/live_room/view.dart
-index c599bde..4d39c5b 100644
+index c599bdedc..4d39c5b00 100644
 --- a/lib/pages/live_room/view.dart
 +++ b/lib/pages/live_room/view.dart
 @@ -58,6 +58,7 @@ import 'package:PiliPlus/utils/share_utils.dart';
@@ -1684,7 +1835,7 @@ index c599bde..4d39c5b 100644
                          iconColor: Colors.black54,
                          icon: const Icon(Icons.clear),
 diff --git a/lib/pages/search/view.dart b/lib/pages/search/view.dart
-index 6912ced..a891b26 100644
+index 6912cede7..a891b262a 100644
 --- a/lib/pages/search/view.dart
 +++ b/lib/pages/search/view.dart
 @@ -387,7 +387,7 @@ class _SearchPageState extends State<SearchPage> {
@@ -1698,10 +1849,10 @@ index 6912ced..a891b26 100644
          onPressed: () {
 diff --git a/lib/pages/setting/pages/vr_setting.dart b/lib/pages/setting/pages/vr_setting.dart
 new file mode 100644
-index 0000000..b91e8ec
+index 000000000..e5619989d
 --- /dev/null
 +++ b/lib/pages/setting/pages/vr_setting.dart
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,233 @@
 +import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
 +import 'package:PiliPlus/utils/vr_settings.dart';
 +import 'package:get/get.dart';
@@ -1753,6 +1904,19 @@ index 0000000..b91e8ec
 +          ),
 +          const Divider(height: 20),
 +          const _SectionTitle('播放器与弹窗'),
++          _SliderTile(
++            title: '控制条自动隐藏时长',
++            subtitle: '仅在未开启上游「长显示控制条 30s」时生效',
++            valueLabel: '${VrSettings.controlHideSeconds.value.round()} s',
++            value: VrSettings.controlHideSeconds.value.clamp(
++              VrSettings.minControlHideSeconds,
++              VrSettings.maxControlHideSeconds,
++            ),
++            min: VrSettings.minControlHideSeconds,
++            max: VrSettings.maxControlHideSeconds,
++            divisions: 12,
++            onChanged: VrSettings.setControlHideSeconds,
++          ),
 +          _SliderTile(
 +            title: '视频进度条高度',
 +            valueLabel: '${VrSettings.progressBarHeight.value.round()} px',
@@ -1864,6 +2028,7 @@ index 0000000..b91e8ec
 +class _SliderTile extends StatelessWidget {
 +  const _SliderTile({
 +    required this.title,
++    this.subtitle,
 +    required this.valueLabel,
 +    required this.value,
 +    required this.min,
@@ -1873,6 +2038,7 @@ index 0000000..b91e8ec
 +  });
 +
 +  final String title;
++  final String? subtitle;
 +  final String valueLabel;
 +  final double value;
 +  final double min;
@@ -1899,6 +2065,15 @@ index 0000000..b91e8ec
 +              ),
 +            ],
 +          ),
++          if (subtitle != null) ...[
++            const SizedBox(height: 2),
++            Text(
++              subtitle!,
++              style: theme.textTheme.bodySmall?.copyWith(
++                color: theme.colorScheme.onSurfaceVariant,
++              ),
++            ),
++          ],
 +          Slider(
 +            value: value,
 +            min: min,
@@ -1912,7 +2087,7 @@ index 0000000..b91e8ec
 +  }
 +}
 diff --git a/lib/pages/setting/view.dart b/lib/pages/setting/view.dart
-index 6f02352..3a44c35 100644
+index 6f02352f6..3a44c3533 100644
 --- a/lib/pages/setting/view.dart
 +++ b/lib/pages/setting/view.dart
 @@ -8,6 +8,7 @@ import 'package:PiliPlus/pages/about/view.dart';
@@ -1952,7 +2127,7 @@ index 6f02352..3a44c35 100644
            .about => const AboutPage(),
          },
 diff --git a/lib/pages/video/widgets/header_control.dart b/lib/pages/video/widgets/header_control.dart
-index d527923..b0a35fd 100644
+index d527923c0..b0a35fd01 100644
 --- a/lib/pages/video/widgets/header_control.dart
 +++ b/lib/pages/video/widgets/header_control.dart
 @@ -55,6 +55,7 @@ import 'package:PiliPlus/utils/storage_utils.dart';
@@ -1973,7 +2148,7 @@ index d527923..b0a35fd 100644
                          if (isCurr) {
                            return;
 diff --git a/lib/plugin/pl_player/controller.dart b/lib/plugin/pl_player/controller.dart
-index 817cf14..3de73cb 100644
+index 817cf1448..d4cc09221 100644
 --- a/lib/plugin/pl_player/controller.dart
 +++ b/lib/plugin/pl_player/controller.dart
 @@ -5,6 +5,7 @@ import 'dart:math' show max, min;
@@ -1984,6 +2159,18 @@ index 817cf14..3de73cb 100644
  import 'package:PiliPlus/http/browser_ua.dart';
  import 'package:PiliPlus/http/constants.dart';
  import 'package:PiliPlus/http/loading_state.dart';
+@@ -507,9 +508,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
+ 
+   late List<double> speedList = Pref.speedList;
+   late bool enableAutoLongPressSpeed = Pref.enableAutoLongPressSpeed;
+-  late final showControlDuration = Pref.enableLongShowControl
++  Duration get showControlDuration => Pref.enableLongShowControl
+       ? const Duration(seconds: 30)
+-      : const Duration(seconds: 3);
++      : Duration(seconds: VrSettings.controlHideSeconds.value.round());
+   // 字幕
+   late double subtitleFontScale = Pref.subtitleFontScale;
+   late double subtitleFontScaleFS = Pref.subtitleFontScaleFS;
 @@ -2177,6 +2178,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
  
    void _setFullScreen(bool val) {
@@ -1992,11 +2179,27 @@ index 817cf14..3de73cb 100644
      updateSubtitleStyle();
      onFullScreenChanged?.call(val);
    }
+@@ -2559,6 +2561,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
+     }
+ 
+     final completer = _autoAudioRestoreCompleter = Completer<bool>();
++    // ignore: cancel_subscriptions
+     final subscription = player.stream.videoParams.listen((_) {
+       if (!_isAutoAudioRestoreCurrent(restoreGeneration)) {
+         _finishAutoAudioRestoreWait(false);
 diff --git a/lib/plugin/pl_player/view/view.dart b/lib/plugin/pl_player/view/view.dart
-index 258cb79..08fd932 100644
+index 258cb795c..6283f3ca4 100644
 --- a/lib/plugin/pl_player/view/view.dart
 +++ b/lib/plugin/pl_player/view/view.dart
-@@ -39,6 +39,7 @@ import 'package:PiliPlus/pages/video/post_panel/popup_menu_text.dart';
+@@ -19,6 +19,7 @@ import 'package:PiliPlus/common/widgets/player_bar.dart';
+ import 'package:PiliPlus/common/widgets/progress_bar/audio_video_progress_bar.dart';
+ import 'package:PiliPlus/common/widgets/progress_bar/segment_progress_bar.dart';
+ import 'package:PiliPlus/common/widgets/view_safe_area.dart';
++import 'package:PiliPlus/common/widgets/vr_global_overlay.dart';
+ import 'package:PiliPlus/models/common/sponsor_block/action_type.dart';
+ import 'package:PiliPlus/models/common/sponsor_block/post_segment_model.dart';
+ import 'package:PiliPlus/models/common/sponsor_block/segment_type.dart';
+@@ -39,6 +40,7 @@ import 'package:PiliPlus/pages/video/post_panel/popup_menu_text.dart';
  import 'package:PiliPlus/pages/video/post_panel/view.dart';
  import 'package:PiliPlus/pages/video/widgets/header_control.dart';
  import 'package:PiliPlus/plugin/pl_player/controller.dart';
@@ -2004,8 +2207,94 @@ index 258cb79..08fd932 100644
  import 'package:PiliPlus/plugin/pl_player/models/bottom_control_type.dart';
  import 'package:PiliPlus/plugin/pl_player/models/data_status.dart';
  import 'package:PiliPlus/plugin/pl_player/models/double_tap_type.dart';
+@@ -2390,47 +2392,49 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
+                   plPlayerController.playerStatus.isPlaying &&
+                   !plPlayerController.suppressBufferingIndicator.value)) {
+             return Center(
+-              child: GestureDetector(
+-                onTap: plPlayerController.refreshPlayer,
+-                child: Container(
+-                  padding: const EdgeInsets.all(20),
+-                  decoration: const BoxDecoration(
+-                    shape: BoxShape.circle,
+-                    gradient: RadialGradient(
+-                      colors: [Colors.black26, Colors.transparent],
+-                    ),
+-                  ),
+-                  child: Column(
+-                    mainAxisSize: MainAxisSize.min,
+-                    children: [
+-                      Image.asset(
+-                        Assets.buffering,
+-                        height: 25,
+-                        cacheHeight: 25.cacheSize(context),
+-                        semanticLabel: "加载中",
+-                        color: Colors.white,
++              child: VrExcludeHover(
++                child: GestureDetector(
++                  onTap: plPlayerController.refreshPlayer,
++                  child: Container(
++                    padding: const EdgeInsets.all(20),
++                    decoration: const BoxDecoration(
++                      shape: BoxShape.circle,
++                      gradient: RadialGradient(
++                        colors: [Colors.black26, Colors.transparent],
+                       ),
+-                      if (plPlayerController.isBuffering.value)
+-                        Obx(() {
+-                          final buffered = plPlayerController.buffered.value;
+-                          if (buffered == 0) {
+-                            return const Text(
+-                              '加载中...',
+-                              style: TextStyle(
++                    ),
++                    child: Column(
++                      mainAxisSize: MainAxisSize.min,
++                      children: [
++                        Image.asset(
++                          Assets.buffering,
++                          height: 25,
++                          cacheHeight: 25.cacheSize(context),
++                          semanticLabel: "加载中",
++                          color: Colors.white,
++                        ),
++                        if (plPlayerController.isBuffering.value)
++                          Obx(() {
++                            final buffered = plPlayerController.buffered.value;
++                            if (buffered == 0) {
++                              return const Text(
++                                '加载中...',
++                                style: TextStyle(
++                                  color: Colors.white,
++                                  fontSize: 12,
++                                ),
++                              );
++                            }
++                            return Text(
++                              DurationUtils.formatDuration(buffered),
++                              style: const TextStyle(
+                                 color: Colors.white,
+                                 fontSize: 12,
+                               ),
+                             );
+-                          }
+-                          return Text(
+-                            DurationUtils.formatDuration(buffered),
+-                            style: const TextStyle(
+-                              color: Colors.white,
+-                              fontSize: 12,
+-                            ),
+-                          );
+-                        }),
+-                    ],
++                          }),
++                      ],
++                    ),
+                   ),
+                 ),
+               ),
 diff --git a/lib/plugin/pl_player/view/widgets.dart b/lib/plugin/pl_player/view/widgets.dart
-index d365c93..1335e0d 100644
+index d365c9391..1335e0db5 100644
 --- a/lib/plugin/pl_player/view/widgets.dart
 +++ b/lib/plugin/pl_player/view/widgets.dart
 @@ -115,10 +115,16 @@ Widget buildSeekPreviewWidget(
@@ -2045,7 +2334,7 @@ index d365c93..1335e0d 100644
          return positionPreview(
            Obx(
 diff --git a/lib/plugin/pl_player/widgets/bottom_control.dart b/lib/plugin/pl_player/widgets/bottom_control.dart
-index 2c1c1b0..4f3ba5b 100644
+index 2c1c1b067..4f3ba5b8e 100644
 --- a/lib/plugin/pl_player/widgets/bottom_control.dart
 +++ b/lib/plugin/pl_player/widgets/bottom_control.dart
 @@ -6,6 +6,7 @@ import 'package:PiliPlus/plugin/pl_player/view/view.dart';
@@ -2068,19 +2357,18 @@ index 2c1c1b0..4f3ba5b 100644
                          minHeight: isDesktop
                              ? desktopProgressInteractiveHeight
 diff --git a/lib/utils/theme_utils.dart b/lib/utils/theme_utils.dart
-index eb66a3b..c8deb12 100644
+index eb66a3bf3..cf2e82619 100644
 --- a/lib/utils/theme_utils.dart
 +++ b/lib/utils/theme_utils.dart
-@@ -1,6 +1,8 @@
+@@ -1,6 +1,7 @@
  import 'package:PiliPlus/common/style.dart';
-+import 'package:PiliPlus/common/widgets/vr_press_ink.dart';
  import 'package:PiliPlus/utils/extension/theme_ext.dart';
  import 'package:PiliPlus/utils/storage_pref.dart';
 +import 'package:PiliPlus/utils/vr_settings.dart';
  import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoThemeData;
  import 'package:flutter/foundation.dart' show PlatformDispatcher;
  import 'package:material_ui/material_ui.dart';
-@@ -33,6 +35,13 @@ abstract final class ThemeUtils {
+@@ -33,6 +34,12 @@ abstract final class ThemeUtils {
    }) {
      final fontWeight = Pref.appFontWeight;
      final fontFamily = Pref.appFont;
@@ -2089,12 +2377,11 @@ index eb66a3b..c8deb12 100644
 +    bool isHoverOrFocus(Set<WidgetState> states) =>
 +        hoverEnabled &&
 +        (states.contains(WidgetState.hovered) ||
-+            states.contains(WidgetState.focused) ||
-+            states.contains(WidgetState.pressed));
++            states.contains(WidgetState.focused));
  
      TextTheme? textTheme;
      if (fontWeight != .normal) {
-@@ -61,6 +70,21 @@ abstract final class ThemeUtils {
+@@ -61,6 +68,12 @@ abstract final class ThemeUtils {
        colorScheme: colorScheme,
        fontFamily: fontFamily,
        textTheme: textTheme,
@@ -2104,19 +2391,10 @@ index eb66a3b..c8deb12 100644
 +      focusColor: hoverEnabled
 +          ? colorScheme.primary.withValues(alpha: isDark ? 0.22 : 0.16)
 +          : null,
-+      highlightColor: hoverEnabled
-+          ? colorScheme.primary.withValues(alpha: isDark ? 0.24 : 0.18)
-+          : null,
-+      // PICO withdraws its native gaze highlight on pinch-down. Paint our own
-+      // pressed tint on the first frame and keep it while the pointer is held.
-+      splashFactory: hoverEnabled ? VrPressInk.splashFactory : null,
-+      splashColor: hoverEnabled
-+          ? colorScheme.primary.withValues(alpha: isDark ? 0.26 : 0.20)
-+          : null,
        appBarTheme: AppBarTheme(
          elevation: 0,
          titleSpacing: 0,
-@@ -112,6 +136,31 @@ abstract final class ThemeUtils {
+@@ -112,6 +125,31 @@ abstract final class ThemeUtils {
            borderRadius: BorderRadius.all(Radius.circular(12)),
          ),
          controlAffinity: .leading,
@@ -2148,7 +2426,7 @@ index eb66a3b..c8deb12 100644
        ),
        cardTheme: CardThemeData(
          elevation: 1,
-@@ -162,7 +211,7 @@ abstract final class ThemeUtils {
+@@ -162,7 +200,7 @@ abstract final class ThemeUtils {
        ),
        switchTheme: const SwitchThemeData(
          padding: .zero,
@@ -2159,10 +2437,10 @@ index eb66a3b..c8deb12 100644
              WidgetState.selected: Icon(Icons.done),
 diff --git a/lib/utils/vr_settings.dart b/lib/utils/vr_settings.dart
 new file mode 100644
-index 0000000..7dd5aaa
+index 000000000..a07b0be1d
 --- /dev/null
 +++ b/lib/utils/vr_settings.dart
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,199 @@
 +import 'package:PiliPlus/http/user.dart';
 +import 'package:PiliPlus/utils/id_utils.dart';
 +import 'package:PiliPlus/utils/storage.dart';
@@ -2217,6 +2495,7 @@ index 0000000..7dd5aaa
 +  static const String _kEnableCardWatchLater = 'vr_enable_card_watch_later';
 +  static const String _kEnableDynWatchLater = 'vr_enable_dyn_watch_later';
 +  static const String _kLiveScCloseSize = 'vr_live_sc_close_size';
++  static const String _kControlHideSeconds = 'vr_control_hide_seconds';
 +
 +  static const bool defaultEnableBackPill = true;
 +  static const double defaultBackButtonScale = 1.0;
@@ -2230,6 +2509,9 @@ index 0000000..7dd5aaa
 +  static const bool defaultEnableCardWatchLater = true;
 +  static const bool defaultEnableDynWatchLater = true;
 +  static const double defaultLiveScCloseSize = 48.0;
++  static const double minControlHideSeconds = 3.0;
++  static const double maxControlHideSeconds = 15.0;
++  static const double defaultControlHideSeconds = 6.0;
 +
 +  static final RxBool enableBackPill = _readBool(
 +    _kEnableBackPill,
@@ -2279,6 +2561,10 @@ index 0000000..7dd5aaa
 +    _kLiveScCloseSize,
 +    defaultLiveScCloseSize,
 +  ).obs;
++  static final RxDouble controlHideSeconds = _readDouble(
++    _kControlHideSeconds,
++    defaultControlHideSeconds,
++  ).clamp(minControlHideSeconds, maxControlHideSeconds).toDouble().obs;
 +
 +  static bool _readBool(String key, bool fallback) {
 +    final v = GStorage.setting.get(key);
@@ -2332,6 +2618,12 @@ index 0000000..7dd5aaa
 +  static Future<void> setLiveScCloseSize(double value) =>
 +      _put(_kLiveScCloseSize, liveScCloseSize, value);
 +
++  static Future<void> setControlHideSeconds(double value) => _put(
++    _kControlHideSeconds,
++    controlHideSeconds,
++    value.clamp(minControlHideSeconds, maxControlHideSeconds).toDouble(),
++  );
++
 +  static Future<void> resetAll() async {
 +    await setEnableBackPill(defaultEnableBackPill);
 +    await setBackButtonScale(defaultBackButtonScale);
@@ -2345,5 +2637,6 @@ index 0000000..7dd5aaa
 +    await setEnableCardWatchLater(defaultEnableCardWatchLater);
 +    await setEnableDynWatchLater(defaultEnableDynWatchLater);
 +    await setLiveScCloseSize(defaultLiveScCloseSize);
++    await setControlHideSeconds(defaultControlHideSeconds);
 +  }
 +}
